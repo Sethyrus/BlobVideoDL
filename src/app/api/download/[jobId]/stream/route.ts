@@ -40,6 +40,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ jobId: s
           percent: job.percent,
           error: job.error,
           savedPath: job.savedPath,
+          candidates: job.candidates,
+          discardedCount: job.discardedCount,
         });
         if (job.status === "done" || job.status === "error" || job.status === "cancelled") close();
       }, POLL_MS);

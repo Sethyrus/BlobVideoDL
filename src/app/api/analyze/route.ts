@@ -1,0 +1,161 @@
+import { NextRequest } from "next/server";
+import crypto from "node:crypto";
+import { createJob, deleteJob, registerAbortController, updateJob } from "@/lib/jobs";
+import type { JobCandidate } from "@/lib/jobs";
+import { extractMediaCandidates } from "@/lib/extract/browser";
+import { filterAndExpand, sortForDisplay } from "@/lib/extract/filter";
+import type { AnalyzedCandidate } from "@/lib/extract/filter";
+import { makeThumbnail, probeMedia } from "@/lib/extract/probe";
+
+export const runtime = "nodejs";
+export const maxDuration = 600;
+
+// How many candidates get probed/thumbnail'd in parallel — ffprobe and the ffmpeg
+// frame grab both hit the remote CDN, so keep this polite.
+const ENRICH_CONCURRENCY = 3;
+
+export async function POST(req: NextRequest) {
+  const body = await req.json().catch(() => null);
+  const pageUrl = typeof body?.url === "string" ? body.url.trim() : "";
+
+  if (!pageUrl) {
+    return Response.json({ error: 'Falta el campo "url".' }, { status: 400 });
+  }
+  try {
+    new URL(pageUrl);
+  } catch {
+    return Response.json({ error: "La URL no es válida." }, { status: 400 });
+  }
+
+  const jobId = crypto.randomUUID();
+  createJob(jobId);
+  runAnalyzeJob(jobId, pageUrl);
+
+  return Response.json({ jobId }, { status: 202 });
+}
+
+async function runAnalyzeJob(jobId: string, pageUrl: string) {
+  const controller = new AbortController();
+  registerAbortController(jobId, controller);
+  const signal = controller.signal;
+
+  try {
+    updateJob(jobId, {
+      status: "opening",
+      message: "Abriendo la página en un navegador y buscando el vídeo…",
+      percent: null,
+    });
+
+    const raw = await extractMediaCandidates(pageUrl, { signal });
+    if (raw.length === 0) {
+      throw new Error(
+        `No se encontró ninguna URL .m3u8/.mp4 en ${pageUrl}. El sitio puede necesitar un extractor específico, estar caído, o el vídeo estar protegido con DRM.`
+      );
+    }
+
+    updateJob(jobId, {
+      status: "extracting",
+      message: `Encontrados ${raw.length} medios candidatos, filtrando…`,
+      percent: null,
+    });
+
+    const { kept, discarded } = await filterAndExpand(raw, { signal });
+    if (kept.length === 0) {
+      throw new Error(
+        discarded > 0
+          ? `Se descartaron los ${discarded} medios encontrados por parecer publicidad o placeholders del reproductor.`
+          : "No quedó ningún medio válido tras el análisis."
+      );
+    }
+
+    // Enrich with real metadata (ffprobe) + a frame thumbnail, politely in parallel.
+    let enriched = 0;
+    updateJob(jobId, {
+      status: "extracting",
+      message: `Analizando ${kept.length} candidatos…`,
+      percent: 0,
+    });
+
+    for (let i = 0; i < kept.length; i += ENRICH_CONCURRENCY) {
+      if (signal.aborted) throw makeAbortError();
+      const batch = kept.slice(i, i + ENRICH_CONCURRENCY);
+      await Promise.all(
+        batch.map(async (candidate) => {
+          const meta = await probeMedia(candidate.mediaUrl, candidate.headers, { signal });
+          candidate.width = meta.width ?? candidate.width;
+          candidate.height = meta.height ?? candidate.height;
+          candidate.durationSeconds = meta.durationSeconds;
+        })
+      );
+      enriched += batch.length;
+      updateJob(jobId, {
+        status: "extracting",
+        message: `Analizando candidatos… ${enriched}/${kept.length}`,
+        percent: Math.min(90, (enriched / (kept.length + 1)) * 100),
+      });
+    }
+
+    // Thumbnails last so progress can reflect them separately.
+    enriched = 0;
+    for (const candidate of kept) {
+      if (signal.aborted) throw makeAbortError();
+      candidate.thumbnailDataUrl = await makeThumbnail(candidate.mediaUrl, candidate.headers, { signal });
+      enriched++;
+      updateJob(jobId, {
+        status: "extracting",
+        message: `Generando miniaturas… ${enriched}/${kept.length}`,
+        percent: Math.min(99, 90 + (enriched / kept.length) * 10),
+      });
+    }
+
+    const sorted = sortForDisplay(kept).map((candidate, index) => toJobCandidate(candidate, index));
+    updateJob(jobId, {
+      status: "done",
+      message:
+        sorted.length === 1
+          ? "Listo: 1 medio disponible."
+          : `Listo: ${sorted.length} medios disponibles.`,
+      percent: 100,
+      candidates: sorted,
+      discardedCount: discarded,
+    });
+    scheduleAnalyzeCleanup(jobId);
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === "AbortError";
+    if (isAbort) {
+      updateJob(jobId, { status: "cancelled", message: "Cancelado.", percent: null });
+    } else {
+      updateJob(jobId, {
+        status: "error",
+        message: "Error.",
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+}
+
+function toJobCandidate(candidate: AnalyzedCandidate, index: number): JobCandidate {
+  return {
+    id: `c${index}`,
+    mediaUrl: candidate.mediaUrl,
+    headers: candidate.headers,
+    kind: candidate.kind,
+    bytes: candidate.bytes,
+    width: candidate.width,
+    height: candidate.height,
+    durationSeconds: candidate.durationSeconds,
+    thumbnailDataUrl: candidate.thumbnailDataUrl,
+  };
+}
+
+function makeAbortError(): Error {
+  const err = new Error("Análisis cancelado.");
+  err.name = "AbortError";
+  return err;
+}
+
+// Analyze jobs hold no temp files; the cleanup just keeps the in-memory job around
+// long enough for a client that started it and disappeared to not leak entries.
+function scheduleAnalyzeCleanup(jobId: string) {
+  setTimeout(() => deleteJob(jobId), 30 * 60 * 1000);
+}

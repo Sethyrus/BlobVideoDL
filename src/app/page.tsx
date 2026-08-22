@@ -2,6 +2,18 @@
 
 import { useEffect, useState } from "react";
 
+interface MediaCandidate {
+  id: string;
+  mediaUrl: string;
+  headers: Record<string, string>;
+  kind: "hls" | "mp4";
+  bytes: number | null;
+  width: number | null;
+  height: number | null;
+  durationSeconds: number | null;
+  thumbnailDataUrl: string | null;
+}
+
 declare global {
   interface Window {
     electronAPI?: {
@@ -12,12 +24,38 @@ declare global {
   }
 }
 
-type Status =
+type Phase =
   | { kind: "idle" }
-  | { kind: "working"; message: string; percent: number | null }
+  | { kind: "analyzing"; message: string; percent: number | null; jobId: string }
+  | { kind: "results"; candidates: MediaCandidate[]; discarded: number }
+  | { kind: "downloading"; message: string; percent: number | null; jobId: string }
   | { kind: "error"; message: string };
 
-async function triggerBrowserDownload(jobId: string) {
+interface StreamEvent {
+  status: string;
+  message: string;
+  percent: number | null;
+  error?: string;
+  savedPath?: string;
+  candidates?: MediaCandidate[];
+  discardedCount?: number;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function formatDuration(seconds: number | null): string | null {
+  if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return null;
+  const total = Math.round(seconds);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return m > 0 ? `${m}:${String(s).padStart(2, "0")} min` : `${s} s`;
+}
+
+async function triggerBrowserDownload(jobId: string, filename: string) {
   const res = await fetch(`/api/download/${jobId}/file`);
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -27,16 +65,16 @@ async function triggerBrowserDownload(jobId: string) {
   const objectUrl = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = objectUrl;
-  a.download = "video.mp4";
+  a.download = filename;
   a.click();
   URL.revokeObjectURL(objectUrl);
 }
 
 export default function Home() {
   const [url, setUrl] = useState("");
-  const [status, setStatus] = useState<Status>({ kind: "idle" });
+  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [notice, setNotice] = useState<string | null>(null);
-  const [jobId, setJobId] = useState<string | null>(null);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [outputDir, setOutputDir] = useState<string | null>(null);
   const [isElectron, setIsElectron] = useState(false);
 
@@ -53,56 +91,13 @@ export default function Home() {
     if (dir) setOutputDir(dir);
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!url.trim()) return;
-
-    setNotice(null);
-    setStatus({ kind: "working", message: "Enviando…", percent: null });
-
-    try {
-      const res = await fetch("/api/download", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, outputDir }),
-      });
-
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || `Error ${res.status}`);
-      }
-
-      const { jobId: newJobId } = await res.json();
-      setJobId(newJobId);
-      await watchJob(newJobId);
-    } catch (err) {
-      setStatus({ kind: "error", message: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setJobId(null);
-    }
-  }
-
-  async function handleCancel() {
-    if (!jobId) return;
-    try {
-      await fetch(`/api/download/${jobId}/cancel`, { method: "POST" });
-    } catch {
-      // the SSE stream will still report whatever the job ends up doing
-    }
-  }
-
-  function watchJob(id: string): Promise<void> {
+  /** Subscribes to a job's SSE stream and forwards every event to `onEvent`. */
+  function watchJob(id: string, onEvent: (data: StreamEvent) => void): Promise<void> {
     return new Promise((resolve, reject) => {
       const source = new EventSource(`/api/download/${id}/stream`);
 
-      source.onmessage = async (event) => {
-        const data = JSON.parse(event.data) as {
-          status: string;
-          message: string;
-          percent: number | null;
-          error?: string;
-          savedPath?: string;
-        };
+      source.onmessage = (event) => {
+        const data = JSON.parse(event.data) as StreamEvent;
 
         if (data.status === "error") {
           source.close();
@@ -110,31 +105,17 @@ export default function Home() {
           return;
         }
 
+        onEvent(data);
+
         if (data.status === "cancelled") {
           source.close();
-          setStatus({ kind: "idle" });
-          setNotice("Descarga cancelada.");
           resolve();
           return;
         }
 
-        setStatus({ kind: "working", message: data.message, percent: data.percent });
-
         if (data.status === "done") {
           source.close();
-          try {
-            if (data.savedPath) {
-              setStatus({ kind: "idle" });
-              setNotice(`Guardado en: ${data.savedPath}`);
-            } else {
-              setStatus({ kind: "working", message: "Guardando en el navegador…", percent: 100 });
-              await triggerBrowserDownload(id);
-              setStatus({ kind: "idle" });
-            }
-            resolve();
-          } catch (err) {
-            reject(err);
-          }
+          resolve();
         }
       };
 
@@ -145,49 +126,203 @@ export default function Home() {
     });
   }
 
-  const working = status.kind === "working";
+  async function handleAnalyze(e: React.FormEvent) {
+    e.preventDefault();
+    if (!url.trim()) return;
+
+    setNotice(null);
+    setActiveJobId(null);
+
+    try {
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `Error ${res.status}`);
+      }
+
+      const { jobId } = await res.json();
+      setActiveJobId(jobId);
+      setPhase({ kind: "analyzing", message: "Enviando…", percent: null, jobId });
+
+      let candidates: MediaCandidate[] = [];
+      let discarded = 0;
+      await watchJob(jobId, (data) => {
+        if (data.status === "done") {
+          candidates = data.candidates ?? [];
+          discarded = data.discardedCount ?? 0;
+        }
+        setPhase({
+          kind: "analyzing",
+          message: data.message,
+          percent: data.percent,
+          jobId,
+        });
+      });
+
+      setPhase({ kind: "results", candidates, discarded });
+    } catch (err) {
+      setPhase({ kind: "error", message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setActiveJobId(null);
+    }
+  }
+
+  async function handleDownload(candidate: MediaCandidate) {
+    setNotice(null);
+    setActiveJobId(null);
+
+    try {
+      const res = await fetch("/api/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: candidate.mediaUrl, headers: candidate.headers, outputDir }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `Error ${res.status}`);
+      }
+
+      const { jobId } = await res.json();
+      setActiveJobId(jobId);
+      let savedPath: string | undefined;
+
+      await watchJob(jobId, (data) => {
+        savedPath = data.savedPath;
+        setPhase({ kind: "downloading", message: data.message, percent: data.percent, jobId });
+      });
+
+      setPhase({ kind: "idle" });
+      if (savedPath) {
+        setNotice(`Guardado en: ${savedPath}`);
+      } else {
+        setPhase({ kind: "downloading", message: "Guardando en el navegador…", percent: 100, jobId });
+        await triggerBrowserDownload(jobId, `video-${candidate.height ? candidate.height + "p" : ""}.mp4`);
+        setPhase({ kind: "idle" });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setPhase(message.includes("cancelada") ? { kind: "idle" } : { kind: "error", message });
+      if (message.includes("cancelada")) setNotice("Descarga cancelada.");
+    } finally {
+      setActiveJobId(null);
+    }
+  }
+
+  async function handleCancel() {
+    if (!activeJobId) return;
+    try {
+      await fetch(`/api/download/${activeJobId}/cancel`, { method: "POST" });
+    } catch {
+      // the SSE stream will still report whatever the job ends up doing
+    }
+  }
+
+  const busy =
+    phase.kind === "analyzing" || phase.kind === "downloading";
+  const progress =
+    phase.kind === "analyzing" || phase.kind === "downloading"
+      ? { message: phase.message, percent: phase.percent }
+      : null;
 
   return (
     <main>
       <h1>Blob Video DL</h1>
       <p className="subtitle">
-        Pega el enlace de la página que reproduce el vídeo (no la URL blob: en sí).
+        Pega el enlace de la página que reproduce el vídeo y analizaremos qué hay disponible.
       </p>
-      <form onSubmit={handleSubmit}>
+      <form onSubmit={handleAnalyze}>
         <input
           type="text"
           placeholder="https://ejemplo.com/e/abc123"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          disabled={working}
+          disabled={busy}
         />
-        <button type="submit" disabled={working}>
-          Descargar
+        <button type="submit" disabled={busy}>
+          Analizar
         </button>
       </form>
       {isElectron && (
         <div className="folder-row">
-          <button type="button" className="secondary" onClick={handleChooseDirectory} disabled={working}>
+          <button type="button" className="secondary" onClick={handleChooseDirectory} disabled={busy}>
             Elegir carpeta
           </button>
           <span className="folder-path">{outputDir || "Se guardará donde elijas al pulsar Descargar."}</span>
         </div>
       )}
-      {status.kind === "working" && (
+
+      {progress && (
         <div className="progress">
           <div className="progress-bar">
             <div
-              className={`progress-fill ${status.percent === null ? "indeterminate" : ""}`}
-              style={status.percent !== null ? { width: `${status.percent}%` } : undefined}
+              className={`progress-fill ${progress.percent === null ? "indeterminate" : ""}`}
+              style={progress.percent !== null ? { width: `${progress.percent}%` } : undefined}
             />
           </div>
-          <p className="status">{status.message}</p>
+          <p className="status">{progress.message}</p>
           <button type="button" className="secondary" onClick={handleCancel}>
             Cancelar
           </button>
         </div>
       )}
-      {status.kind === "error" && <p className="status error">{status.message}</p>}
+
+      {phase.kind === "results" && phase.candidates.length > 0 && (
+        <>
+          <p className="status">
+            {phase.candidates.length === 1
+              ? "Se encontró 1 medio:"
+              : `Se encontraron ${phase.candidates.length} medios:`}
+            {phase.discarded > 0 && ` (${phase.discarded} descartados por parecer publicidad)`}
+          </p>
+          <ul className="candidates">
+            {phase.candidates.map((candidate) => {
+              const dims = candidate.width && candidate.height ? `${candidate.width}×${candidate.height}` : null;
+              const duration = formatDuration(candidate.durationSeconds);
+              const meta = [
+                candidate.kind.toUpperCase(),
+                dims,
+                duration,
+                candidate.bytes !== null ? formatBytes(candidate.bytes) : null,
+              ].filter(Boolean);
+              return (
+                <li key={candidate.id} className="candidate">
+                  {candidate.thumbnailDataUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={candidate.thumbnailDataUrl} alt="" className="thumb" />
+                  ) : (
+                    <div className="thumb placeholder">{candidate.kind.toUpperCase()}</div>
+                  )}
+                  <div className="candidate-info">
+                    <span className="meta">{meta.join(" · ") || "Metadatos no disponibles"}</span>
+                    <span className="source">{new URL(candidate.mediaUrl).host}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDownload(candidate)}
+                    disabled={busy}
+                  >
+                    Descargar
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setPhase({ kind: "idle" })}
+            disabled={busy}
+          >
+            Analizar otro enlace
+          </button>
+        </>
+      )}
+
+      {phase.kind === "error" && <p className="status error">{phase.message}</p>}
       {notice && <p className="status">{notice}</p>}
     </main>
   );

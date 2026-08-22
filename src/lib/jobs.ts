@@ -1,5 +1,18 @@
 export type JobStatus = "opening" | "extracting" | "downloading" | "done" | "cancelled" | "error";
 
+/** Shape of one selectable media in an analyze job's result (see api/analyze). */
+export interface JobCandidate {
+  id: string;
+  mediaUrl: string;
+  headers: Record<string, string>;
+  kind: "hls" | "mp4";
+  bytes: number | null;
+  width: number | null;
+  height: number | null;
+  durationSeconds: number | null;
+  thumbnailDataUrl: string | null;
+}
+
 export interface Job {
   id: string;
   status: JobStatus;
@@ -10,6 +23,9 @@ export interface Job {
   savedPath?: string;
   error?: string;
   createdAt: number;
+  /** Only set on analyze jobs once they reach `done` (see api/analyze/route.ts). */
+  candidates?: JobCandidate[];
+  discardedCount?: number;
 }
 
 type JobStore = Map<string, Job>;

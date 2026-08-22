@@ -3,7 +3,6 @@ import crypto from "node:crypto";
 import { mkdtemp, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { extractMediaUrl } from "@/lib/extract/browser";
 import { downloadToMp4 } from "@/lib/extract/ffmpeg";
 import { createJob, updateJob, registerAbortController, scheduleOrphanCleanup } from "@/lib/jobs";
 
@@ -12,36 +11,58 @@ export const maxDuration = 3600;
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
-  const pageUrl = typeof body?.url === "string" ? body.url.trim() : "";
+  // The download always targets a concrete media URL picked by the user from an
+  // /api/analyze result — headers ride along because some CDNs bind their signed
+  // URLs to the User-Agent/Referer that requested them.
+  const mediaUrl = typeof body?.url === "string" ? body.url.trim() : "";
   const outputDir = typeof body?.outputDir === "string" && body.outputDir.trim() ? body.outputDir.trim() : null;
+  const headers =
+    body?.headers && typeof body.headers === "object" && !Array.isArray(body.headers)
+      ? Object.fromEntries(
+          Object.entries(body.headers).filter(
+            (entry): entry is [string, string] => typeof entry[1] === "string"
+          )
+        )
+      : {};
 
-  if (!pageUrl) {
+  if (!mediaUrl) {
     return Response.json({ error: 'Falta el campo "url".' }, { status: 400 });
   }
   try {
-    new URL(pageUrl);
+    new URL(mediaUrl);
   } catch {
     return Response.json({ error: "La URL no es válida." }, { status: 400 });
   }
 
   const jobId = crypto.randomUUID();
   createJob(jobId);
-  runJob(jobId, pageUrl, outputDir);
+  runJob(jobId, mediaUrl, headers, outputDir);
 
   return Response.json({ jobId }, { status: 202 });
 }
 
-function filenameFor(pageUrl: string): string {
-  const slug =
-    new URL(pageUrl).pathname
-      .split("/")
-      .filter(Boolean)
-      .pop()
-      ?.replace(/[^a-zA-Z0-9_-]/g, "") || "video";
+function filenameFor(mediaUrl: string): string {
+  let slug = "video";
+  try {
+    slug =
+      new URL(mediaUrl).pathname
+        .split("/")
+        .filter(Boolean)
+        .pop()
+        ?.replace(/\.(m3u8|mp4)$/i, "")
+        .replace(/[^a-zA-Z0-9_-]/g, "") || "video";
+  } catch {
+    // keep fallback
+  }
   return `${slug}-${Date.now()}.mp4`;
 }
 
-async function runJob(jobId: string, pageUrl: string, outputDir: string | null) {
+async function runJob(
+  jobId: string,
+  mediaUrl: string,
+  headers: Record<string, string>,
+  outputDir: string | null
+) {
   const controller = new AbortController();
   registerAbortController(jobId, controller);
 
@@ -53,17 +74,13 @@ async function runJob(jobId: string, pageUrl: string, outputDir: string | null) 
 
   try {
     updateJob(jobId, {
-      status: "opening",
-      message: "Abriendo la página en un navegador y buscando el vídeo…",
-      percent: null,
+      status: "extracting",
+      message: "Preparando la descarga del medio seleccionado…",
+      percent: 0,
     });
 
-    const { mediaUrl, headers } = await extractMediaUrl(pageUrl, { signal: controller.signal });
-
-    updateJob(jobId, { status: "extracting", message: "Vídeo encontrado, empezando la descarga…", percent: 0 });
-
     if (outputDir) {
-      outPath = path.join(outputDir, filenameFor(pageUrl));
+      outPath = path.join(outputDir, filenameFor(mediaUrl));
     } else {
       tempDir = await mkdtemp(path.join(tmpdir(), "blobdl-"));
       outPath = path.join(tempDir, "output.mp4");

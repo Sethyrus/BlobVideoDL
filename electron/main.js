@@ -15,13 +15,14 @@ const EMBEDDED_SERVER_PORT = 4173;
 const DEV_SERVER_URL = "http://localhost:3000";
 
 // In a packaged app, process.cwd() isn't the project root, and the vendored ffmpeg
-// binary ships under process.resourcesPath (see the `extraResources` build config)
-// instead of vendor/ffmpeg. ffmpeg.ts reads this env var before falling back to
-// process.cwd()-relative resolution. Must be set before Next's request handler
-// (and therefore ffmpeg.ts) is ever loaded.
+// binaries ship under process.resourcesPath (see the `extraResources` build config)
+// instead of vendor/ffmpeg. ffmpeg.ts/probe.ts read these env vars before falling
+// back to process.cwd()-relative resolution. Must be set before Next's request
+// handler (and therefore ffmpeg.ts) is ever loaded.
 if (app.isPackaged) {
-  const ffmpegBinaryName = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
-  process.env.BLOBDL_FFMPEG_PATH = path.join(process.resourcesPath, "ffmpeg", ffmpegBinaryName);
+  const ext = process.platform === "win32" ? ".exe" : "";
+  process.env.BLOBDL_FFMPEG_PATH = path.join(process.resourcesPath, "ffmpeg", "ffmpeg" + ext);
+  process.env.BLOBDL_FFPROBE_PATH = path.join(process.resourcesPath, "ffmpeg", "ffprobe" + ext);
 }
 
 const SETTINGS_PATH = path.join(app.getPath("userData"), "settings.json");

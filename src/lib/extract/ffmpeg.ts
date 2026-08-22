@@ -6,12 +6,35 @@ import path from "node:path";
 // (johnvansickle.com, gnutls) that segfault on any network input under this
 // environment's kernel — see scripts/setup-ffmpeg.mjs for why we vendor our own.
 //
-// BLOBDL_FFMPEG_PATH is set by electron/main.js in a packaged app, where the binary
-// lives under process.resourcesPath (extraResources) instead of the project's own
-// vendor/ffmpeg — process.cwd() inside a packaged Electron app isn't the project root.
-const ffmpegBinaryName = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
-const ffmpegPath =
-  process.env.BLOBDL_FFMPEG_PATH || path.join(process.cwd(), "vendor", "ffmpeg", ffmpegBinaryName);
+// BLOBDL_FFMPEG_PATH / BLOBDL_FFPROBE_PATH are set by electron/main.js in a packaged
+// app, where the binaries live under process.resourcesPath (extraResources) instead
+// of the project's own vendor/ffmpeg — process.cwd() inside a packaged Electron app
+// isn't the project root.
+function vendorBinaryPath(name: "ffmpeg" | "ffprobe"): string {
+  const envVar = name === "ffmpeg" ? "BLOBDL_FFMPEG_PATH" : "BLOBDL_FFPROBE_PATH";
+  return (
+    process.env[envVar] ||
+    path.join(process.cwd(), "vendor", "ffmpeg", name + (process.platform === "win32" ? ".exe" : ""))
+  );
+}
+
+export function ffmpegBinaryPath(): string {
+  return vendorBinaryPath("ffmpeg");
+}
+
+export function ffprobeBinaryPath(): string {
+  return vendorBinaryPath("ffprobe");
+}
+
+/** Builds ffmpeg's `-headers` value from a plain headers object. */
+export function buildHeaderLines(headers: Record<string, string>): string {
+  return (
+    Object.entries(headers)
+      .filter(([key]) => !key.startsWith(":"))
+      .map(([key, value]) => `${key}: ${value}`)
+      .join("\r\n") + "\r\n"
+  );
+}
 
 export interface DownloadProgress {
   /** 0-100, or null when we don't yet know the total duration to compute a percentage. */
@@ -40,13 +63,7 @@ export function downloadToMp4(
   const isHls = /\.m3u8(\?|$)/i.test(mediaUrl);
   const signal = opts.signal;
 
-  const headerLines =
-    Object.entries(headers)
-      .filter(([key]) => !key.startsWith(":"))
-      .map(([key, value]) => `${key}: ${value}`)
-      .join("\r\n") + "\r\n";
-
-  const args = ["-headers", headerLines, "-i", mediaUrl, "-c", "copy"];
+  const args = ["-headers", buildHeaderLines(headers), "-i", mediaUrl, "-c", "copy"];
   if (isHls) args.push("-bsf:a", "aac_adtstoasc");
   args.push("-movflags", "+faststart", "-progress", "pipe:1", "-nostats", "-y", outPath);
 
@@ -55,14 +72,16 @@ export function downloadToMp4(
       reject(makeAbortError());
       return;
     }
-    if (!existsSync(ffmpegPath)) {
+    if (!existsSync(ffmpegBinaryPath())) {
       reject(
-        new Error(`No se encontró el binario de ffmpeg en ${ffmpegPath}. Ejecuta "npm install" para descargarlo.`)
+        new Error(
+          `No se encontró el binario de ffmpeg en ${ffmpegBinaryPath()}. Ejecuta "npm install" para descargarlo.`
+        )
       );
       return;
     }
 
-    const proc = spawn(ffmpegPath, args);
+    const proc = spawn(ffmpegBinaryPath(), args);
 
     let aborted = false;
     const onAbort = () => {

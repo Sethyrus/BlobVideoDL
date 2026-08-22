@@ -1,0 +1,203 @@
+import type { MediaCandidate } from "./browser";
+
+// Player libraries ship placeholder media baked into their own bundles (e.g. Plyr's
+// blank.mp4) and ad networks load tiny real videos. These patterns plus a minimum
+// size check keep that junk out of the candidate list the user has to pick from.
+const JUNK_URL_RE = /(?:blank|placeholder|sample|silent)[^/?]*\.(?:mp4|m3u8)(?:$|\?)/i;
+const JUNK_HOST_RE = /^(?:cdn\.)?plyr\.io$/i;
+const MIN_MP4_BYTES = 2 * 1024 * 1024;
+const MASTER_M3U8_HINT_RE = /#EXT-X-STREAM-INF/i;
+const STREAM_INF_RESOLUTION_RE = /RESOLUTION=(\d+)x(\d+)/i;
+
+export interface AnalyzedCandidate {
+  id: string;
+  mediaUrl: string;
+  headers: Record<string, string>;
+  kind: "hls" | "mp4";
+  source: MediaCandidate["source"];
+  /** Total size in bytes when the server reports it; null otherwise. */
+  bytes: number | null;
+  width: number | null;
+  height: number | null;
+  durationSeconds: number | null;
+  /** Filled in later by probe.ts's makeThumbnail; null when unavailable. */
+  thumbnailDataUrl: string | null;
+}
+
+export interface FilterOutcome {
+  kept: AnalyzedCandidate[];
+  discarded: number;
+}
+
+/**
+ * Drops junk candidates and expands HLS master playlists into one candidate per
+ * quality variant (so the user picks 1080p vs 720p instead of downloading an
+ * arbitrary rendition). The kept candidates carry whatever dimensions could be read
+ * from the manifest; weight/duration enrichment via ffprobe happens separately.
+ */
+export async function filterAndExpand(
+  candidates: MediaCandidate[],
+  opts: { signal?: AbortSignal } = {}
+): Promise<FilterOutcome> {
+  const signal = opts.signal;
+  const expanded: AnalyzedCandidate[] = [];
+  let discarded = 0;
+
+  await Promise.all(
+    candidates.map(async (candidate) => {
+      if (isPatternJunk(candidate)) {
+        discarded++;
+        return;
+      }
+      if (signal?.aborted) return;
+
+      if (candidate.kind === "mp4") {
+        const bytes = await probeBytes(candidate.mediaUrl, candidate.headers, signal);
+        if (bytes !== null && bytes < MIN_MP4_BYTES) {
+          discarded++;
+          return;
+        }
+        expanded.push(toAnalyzed(candidate, bytes));
+        return;
+      }
+
+      // HLS: fetching the manifest serves double duty — master playlists get
+      // expanded into per-quality variants, media playlists are kept as-is.
+      const manifest = await fetchManifest(candidate, signal);
+      if (!manifest) {
+        expanded.push(toAnalyzed(candidate, null));
+        return;
+      }
+      if (MASTER_M3U8_HINT_RE.test(manifest)) {
+        const variants = parseMasterVariants(manifest, candidate.mediaUrl);
+        if (variants.length > 0) {
+          for (const variant of variants) {
+            expanded.push({
+              ...toAnalyzed(candidate, null),
+              mediaUrl: variant.uri,
+              width: variant.width,
+              height: variant.height,
+            });
+          }
+          return;
+        }
+      }
+      expanded.push(toAnalyzed(candidate, null));
+    })
+  );
+
+  // Dedupe variants that different sources pointed at identically.
+  const seen = new Set<string>();
+  const kept = expanded.filter((c) => {
+    const key = `${c.kind}|${c.mediaUrl}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  return { kept, discarded };
+}
+
+export function sortForDisplay(candidates: AnalyzedCandidate[]): AnalyzedCandidate[] {
+  return [...candidates].sort((a, b) => {
+    const byPixels = pixelCount(b) - pixelCount(a);
+    if (byPixels !== 0) return byPixels;
+    const byBytes = (b.bytes ?? 0) - (a.bytes ?? 0);
+    if (byBytes !== 0) return byBytes;
+    return (b.durationSeconds ?? 0) - (a.durationSeconds ?? 0);
+  });
+}
+
+function toAnalyzed(candidate: MediaCandidate, bytes: number | null): AnalyzedCandidate {
+  return {
+    id: "",
+    mediaUrl: candidate.mediaUrl,
+    headers: candidate.headers,
+    kind: candidate.kind,
+    source: candidate.source,
+    bytes,
+    width: null,
+    height: null,
+    durationSeconds: null,
+    thumbnailDataUrl: null,
+  };
+}
+
+function isPatternJunk(candidate: MediaCandidate): boolean {
+  try {
+    const url = new URL(candidate.mediaUrl);
+    return JUNK_URL_RE.test(url.pathname + url.search) || JUNK_HOST_RE.test(url.hostname);
+  } catch {
+    return true;
+  }
+}
+
+function pixelCount(c: AnalyzedCandidate): number {
+  return (c.width ?? 0) * (c.height ?? 0);
+}
+
+async function probeBytes(
+  mediaUrl: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal
+): Promise<number | null> {
+  try {
+    let res = await fetch(mediaUrl, { method: "HEAD", headers, signal });
+    if (!res.ok) {
+      res = await fetch(mediaUrl, { headers: { ...headers, Range: "bytes=0-0" }, signal });
+    }
+    const contentLength = res.headers.get("content-length");
+    if (contentLength && Number.isFinite(Number(contentLength))) return Number(contentLength);
+    // Range replies report the full size in "bytes 0-0/12345".
+    const match = res.headers.get("content-range")?.match(/\/(\d+)$/);
+    if (match) return Number(match[1]);
+  } catch {
+    // Network hiccup — leave size unknown rather than discarding.
+  }
+  return null;
+}
+
+interface MasterVariant {
+  uri: string;
+  width: number | null;
+  height: number | null;
+}
+
+function fetchManifest(
+  candidate: MediaCandidate,
+  signal?: AbortSignal
+): Promise<string | null> {
+  return fetch(candidate.mediaUrl, { headers: candidate.headers, signal })
+    .then((res) => (res.ok ? res.text() : null))
+    .catch(() => null);
+}
+
+function parseMasterVariants(manifest: string, manifestUrl: string): MasterVariant[] {
+  const lines = manifest.split(/\r?\n/);
+  const variants: MasterVariant[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith("#EXT-X-STREAM-INF")) continue;
+    // The URI is the next non-empty, non-comment line after the tag.
+    let uriLine: string | null = null;
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = lines[j].trim();
+      if (!line || line.startsWith("#")) continue;
+      uriLine = line;
+      break;
+    }
+    if (!uriLine) continue;
+
+    const resolution = lines[i].match(STREAM_INF_RESOLUTION_RE);
+    try {
+      variants.push({
+        uri: new URL(uriLine, manifestUrl).toString(),
+        width: resolution ? Number(resolution[1]) : null,
+        height: resolution ? Number(resolution[2]) : null,
+      });
+    } catch {
+      // Unresolvable relative URI — skip this variant.
+    }
+  }
+  return variants;
+}
