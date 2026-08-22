@@ -24,8 +24,10 @@ Abre `http://localhost:3000`, pega el enlace de la página del vídeo y pulsa De
 
 ```bash
 npm run electron:dev   # para desarrollar, con hot reload
-npm run dist:win       # genera un instalador de Windows en release/
+npm run dist:win       # genera instalador + versión portable en release/
 ```
+
+`dist:win` produce dos archivos en `release/`: un instalador NSIS normal (`Blob Video DL Setup 1.0.0.exe`) y una versión portable de un solo archivo (`Blob Video DL 1.0.0.exe`) que se ejecuta sin instalar nada (se autoextrae a una carpeta temporal en cada arranque, sin necesitar permisos de administrador).
 
 La versión de escritorio añade un selector de carpeta nativo: ffmpeg escribe el `.mp4` directamente ahí, sin el paso intermedio de servirlo por HTTP y volver a "descargarlo" en el navegador. La última carpeta elegida se recuerda entre sesiones.
 
