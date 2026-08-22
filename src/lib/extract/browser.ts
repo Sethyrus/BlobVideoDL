@@ -4,6 +4,9 @@ const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
 
 const MEDIA_URL_RE = /\.(m3u8|mp4)(\?|$)/i;
+const MEDIA_URL_FULL_RE = /https?:\/\/[^\s"'<>\\]+?\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?/i;
+const PACKED_SCRIPT_RE =
+  /eval\(function\(p,a,c,k,e,[dr]?\)\{.*?\}\('(.*?)',(\d+),(\d+),'(.*?)'\.split\('\|'\)/s;
 
 export interface ExtractResult {
   mediaUrl: string;
@@ -15,6 +18,13 @@ export interface ExtractResult {
  * real headless browser and sniffs the network for the underlying .m3u8/.mp4 the
  * player actually requests. Masking navigator.webdriver is required — several of
  * these embed hosts refuse to initialize the player when they detect automation.
+ *
+ * Fallback: some sites (packed-site.example) ship the signed media URL inside their player
+ * iframe's HTML, obfuscated with the Dean Edwards JavaScript packer
+ * (eval(function(p,a,c,k,e,d){...})). Their player setup races its own jwplayer.js
+ * load and sometimes never starts (jwplayer is not defined), so no network request
+ * is ever made to sniff. When sniffing comes up empty we scan every frame's HTML,
+ * unpack any packed payload found and pull the media URL straight out of it.
  */
 export async function extractMediaUrl(
   pageUrl: string,
@@ -53,7 +63,10 @@ export async function extractMediaUrl(
       // some sites don't need/allow this; ignore
     }
 
-    const result = await found;
+    let result = await found;
+    if (!result && !signal?.aborted) {
+      result = await extractFromFrames(page, pageUrl);
+    }
     if (signal?.aborted) throw makeAbortError();
     if (!result) {
       throw new Error(
@@ -96,4 +109,46 @@ function waitForMediaResponse(page: Page, timeoutMs: number): Promise<ExtractRes
       }
     });
   });
+}
+
+/**
+ * Scans every frame's HTML for a media URL, unpacking Dean Edwards-packed inline
+ * scripts first. Last resort when the network sniffer finds nothing because the
+ * site's player failed to start on its own.
+ */
+async function extractFromFrames(page: Page, pageUrl: string): Promise<ExtractResult | null> {
+  for (const frame of page.frames()) {
+    const html = await frame.content().catch(() => null);
+    if (!html) continue;
+
+    // Plain URL in markup/inline config first — cheapest check.
+    const plain = html.match(MEDIA_URL_FULL_RE)?.[0];
+    if (plain) return resultFor(plain, pageUrl);
+
+    const packed = html.match(PACKED_SCRIPT_RE);
+    if (!packed) continue;
+
+    try {
+      const [, payload, radixStr, countStr, words] = packed;
+      const dict = words.split("|");
+      const radix = parseInt(radixStr);
+      const count = parseInt(countStr);
+      const unpacked = payload.replace(/\w+/g, (token) => {
+        const index = parseInt(token, radix);
+        return Number.isInteger(index) && index < count && dict[index] ? dict[index] : token;
+      });
+      const found = unpacked.match(MEDIA_URL_FULL_RE)?.[0];
+      if (found) return resultFor(found, pageUrl);
+    } catch {
+      // malformed/unexpected packer variant — keep scanning other frames
+    }
+  }
+  return null;
+}
+
+function resultFor(mediaUrl: string, pageUrl: string): ExtractResult {
+  return {
+    mediaUrl,
+    headers: { "user-agent": USER_AGENT, referer: new URL(pageUrl).origin + "/" },
+  };
 }
