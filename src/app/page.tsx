@@ -91,8 +91,9 @@ export default function Home() {
     if (dir) setOutputDir(dir);
   }
 
-  /** Subscribes to a job's SSE stream and forwards every event to `onEvent`. */
-  function watchJob(id: string, onEvent: (data: StreamEvent) => void): Promise<void> {
+  /** Subscribes to a job's SSE stream and forwards every event to `onEvent`.
+   *  Resolves with the job's final status ("done" or "cancelled"). */
+  function watchJob(id: string, onEvent: (data: StreamEvent) => void): Promise<"done" | "cancelled"> {
     return new Promise((resolve, reject) => {
       const source = new EventSource(`/api/download/${id}/stream`);
 
@@ -109,13 +110,13 @@ export default function Home() {
 
         if (data.status === "cancelled") {
           source.close();
-          resolve();
+          resolve("cancelled");
           return;
         }
 
         if (data.status === "done") {
           source.close();
-          resolve();
+          resolve("done");
         }
       };
 
@@ -190,10 +191,16 @@ export default function Home() {
       setActiveJobId(jobId);
       let savedPath: string | undefined;
 
-      await watchJob(jobId, (data) => {
+      const finalStatus = await watchJob(jobId, (data) => {
         savedPath = data.savedPath;
         setPhase({ kind: "downloading", message: data.message, percent: data.percent, jobId });
       });
+
+      if (finalStatus === "cancelled") {
+        setPhase({ kind: "idle" });
+        setNotice("Descarga cancelada.");
+        return;
+      }
 
       setPhase({ kind: "idle" });
       if (savedPath) {

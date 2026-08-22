@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { buildHeaderLines, ffprobeBinaryPath, ffmpegBinaryPath } from "./ffmpeg";
+import { buildHeaderLines, ffprobeBinaryPath, ffmpegBinaryPath, networkInputFlags } from "./ffmpeg";
 
 const PROBE_TIMEOUT_MS = 20000;
 const THUMBNAIL_TIMEOUT_MS = 25000;
@@ -27,6 +27,7 @@ export async function probeMedia(
     "-show_format",
     "-show_streams",
     "-headers", buildHeaderLines(headers),
+    ...networkInputFlags(),
     mediaUrl,
   ];
 
@@ -68,6 +69,7 @@ export async function makeThumbnail(
   const args = [
     "-v", "quiet",
     "-headers", buildHeaderLines(headers),
+    ...networkInputFlags(),
     "-ss", String(THUMBNAIL_SEEK_SECONDS),
     "-i", mediaUrl,
     "-frames:v", "1",
