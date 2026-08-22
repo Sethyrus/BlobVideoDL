@@ -1,14 +1,14 @@
 import { NextRequest } from "next/server";
-import { mkdtemp, rm, stat } from "node:fs/promises";
-import { createReadStream } from "node:fs";
+import crypto from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
 import { extractMediaUrl } from "@/lib/extract/browser";
 import { downloadToMp4 } from "@/lib/extract/ffmpeg";
+import { createJob, updateJob, scheduleOrphanCleanup } from "@/lib/jobs";
 
 export const runtime = "nodejs";
-export const maxDuration = 300;
+export const maxDuration = 3600;
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
@@ -23,31 +23,43 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: "La URL no es válida." }, { status: 400 });
   }
 
+  const jobId = crypto.randomUUID();
+  createJob(jobId);
+  runJob(jobId, pageUrl);
+
+  return Response.json({ jobId }, { status: 202 });
+}
+
+async function runJob(jobId: string, pageUrl: string) {
   let dir: string | null = null;
   try {
+    updateJob(jobId, {
+      status: "opening",
+      message: "Abriendo la página en un navegador y buscando el vídeo…",
+      percent: null,
+    });
+
     const { mediaUrl, headers } = await extractMediaUrl(pageUrl);
+
+    updateJob(jobId, { status: "extracting", message: "Vídeo encontrado, empezando la descarga…", percent: 0 });
 
     dir = await mkdtemp(path.join(tmpdir(), "blobdl-"));
     const outPath = path.join(dir, "output.mp4");
-    await downloadToMp4(mediaUrl, headers, outPath);
 
-    const stats = await stat(outPath);
-    const nodeStream = createReadStream(outPath);
-    const dirToClean = dir;
-    nodeStream.on("close", () => {
-      rm(dirToClean, { recursive: true, force: true }).catch(() => {});
+    await downloadToMp4(mediaUrl, headers, outPath, (progress) => {
+      updateJob(jobId, { status: "downloading", message: progress.message, percent: progress.percent });
     });
 
-    return new Response(Readable.toWeb(nodeStream) as unknown as ReadableStream, {
-      headers: {
-        "Content-Type": "video/mp4",
-        "Content-Length": String(stats.size),
-        "Content-Disposition": 'attachment; filename="video.mp4"',
-      },
+    updateJob(jobId, { status: "done", message: "Listo.", percent: 100, filePath: outPath });
+    scheduleOrphanCleanup(jobId, () => {
+      if (dir) rm(dir, { recursive: true, force: true }).catch(() => {});
     });
   } catch (err) {
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
-    const message = err instanceof Error ? err.message : String(err);
-    return Response.json({ error: message }, { status: 500 });
+    updateJob(jobId, {
+      status: "error",
+      message: "Error.",
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 }

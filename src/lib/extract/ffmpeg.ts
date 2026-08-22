@@ -7,15 +7,28 @@ import path from "node:path";
 // environment's kernel — see scripts/setup-ffmpeg.mjs for why we vendor our own.
 const ffmpegPath = path.join(process.cwd(), "vendor", "ffmpeg", "ffmpeg");
 
+export interface DownloadProgress {
+  /** 0-100, or null when we don't yet know the total duration to compute a percentage. */
+  percent: number | null;
+  message: string;
+}
+
+const STDERR_TAIL_LIMIT = 4000;
+
 /**
  * Downloads and remuxes a media URL (HLS master/variant playlist or a direct mp4)
  * into a single .mp4 file, forwarding the headers the browser used to obtain it —
  * some CDNs bind their access tokens to the User-Agent/Referer that requested them.
+ *
+ * Reports real progress by asking ffmpeg for machine-readable progress (`-progress
+ * pipe:1`) and comparing the processed time against the input duration ffmpeg prints
+ * on startup.
  */
 export function downloadToMp4(
   mediaUrl: string,
   headers: Record<string, string>,
-  outPath: string
+  outPath: string,
+  onProgress?: (progress: DownloadProgress) => void
 ): Promise<void> {
   const isHls = /\.m3u8(\?|$)/i.test(mediaUrl);
 
@@ -27,7 +40,7 @@ export function downloadToMp4(
 
   const args = ["-headers", headerLines, "-i", mediaUrl, "-c", "copy"];
   if (isHls) args.push("-bsf:a", "aac_adtstoasc");
-  args.push("-movflags", "+faststart", "-y", outPath);
+  args.push("-movflags", "+faststart", "-progress", "pipe:1", "-nostats", "-y", outPath);
 
   return new Promise((resolve, reject) => {
     if (!existsSync(ffmpegPath)) {
@@ -36,15 +49,53 @@ export function downloadToMp4(
       );
       return;
     }
+
     const proc = spawn(ffmpegPath, args);
-    let stderr = "";
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
+
+    let durationSeconds: number | null = null;
+    let stderrTail = "";
+
+    proc.stderr.on("data", (chunk: Buffer) => {
+      const text = chunk.toString();
+      stderrTail = (stderrTail + text).slice(-STDERR_TAIL_LIMIT);
+
+      if (durationSeconds === null) {
+        const match = text.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+        if (match) {
+          durationSeconds = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+        }
+      }
     });
+
+    let stdoutBuf = "";
+    proc.stdout.on("data", (chunk: Buffer) => {
+      if (!onProgress) return;
+      stdoutBuf += chunk.toString();
+      const lines = stdoutBuf.split("\n");
+      stdoutBuf = lines.pop() ?? "";
+
+      for (const line of lines) {
+        const [key, value] = line.split("=").map((s) => s.trim());
+        if (key === "out_time_us") {
+          const outSeconds = Number(value) / 1_000_000;
+          const percent =
+            durationSeconds && durationSeconds > 0
+              ? Math.max(0, Math.min(99, (outSeconds / durationSeconds) * 100))
+              : null;
+          onProgress({
+            percent,
+            message: percent !== null ? `Descargando… ${percent.toFixed(0)}%` : "Descargando…",
+          });
+        } else if (key === "progress" && value === "end") {
+          onProgress({ percent: 100, message: "Empaquetando el archivo…" });
+        }
+      }
+    });
+
     proc.on("error", reject);
     proc.on("close", (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`ffmpeg terminó con código ${code}:\n${stderr.slice(-2000)}`));
+      else reject(new Error(`ffmpeg terminó con código ${code}:\n${stderrTail}`));
     });
   });
 }

@@ -16,13 +16,13 @@ Esto también descarga Chromium (para Playwright) y vendoriza un binario de ffmp
 npm run dev
 ```
 
-Abre `http://localhost:3000`, pega el enlace de la página del vídeo y pulsa Descargar. Las peticiones pueden tardar bastante (arrancar el navegador headless + descargar el vídeo completo), especialmente con vídeos largos.
+Abre `http://localhost:3000`, pega el enlace de la página del vídeo y pulsa Descargar. Verás una barra de progreso con el porcentaje real (calculado a partir de la duración del vídeo y lo que ffmpeg ya ha procesado, no una animación falsa). El proceso completo puede tardar varios minutos con vídeos largos.
 
 ## Cómo funciona
 
 1. Se abre la página en un Chromium headless con `navigator.webdriver` camuflado (varios sitios rechazan inicializar el reproductor si detectan automatización).
 2. Se observa la red hasta encontrar la primera petición a un `.m3u8`/`.mp4`.
-3. Se descarga y remuxea con ffmpeg a un único `.mp4`, reenviando las cabeceras (Referer, User-Agent...) que usó el navegador — algunos CDN atan el token de acceso a ellas.
+3. Se descarga y remuxea con ffmpeg a un único `.mp4`, reenviando las cabeceras (Referer, User-Agent...) que usó el navegador — algunos CDN atan el token de acceso a ellas. El progreso se retransmite al navegador en tiempo real por Server-Sent Events mientras dura la descarga.
 
 ## Límites conocidos
 
