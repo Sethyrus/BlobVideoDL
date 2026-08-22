@@ -3,6 +3,13 @@ const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
 
+// Browsers are installed into node_modules/playwright-core/.local-browsers by the
+// postinstall script (PLAYWRIGHT_BROWSERS_PATH=0), so the same value must be set at
+// runtime or Playwright falls back to the per-user cache (%LOCALAPPDATA%\ms-playwright),
+// where nothing is installed. Must be set before the embedded Next server (and therefore
+// playwright) is ever loaded.
+process.env.PLAYWRIGHT_BROWSERS_PATH = process.env.PLAYWRIGHT_BROWSERS_PATH || "0";
+
 const PROJECT_ROOT = path.join(__dirname, "..");
 const EMBEDDED_SERVER_PORT = 4173;
 const DEV_SERVER_URL = "http://localhost:3000";
