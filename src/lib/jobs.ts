@@ -1,4 +1,4 @@
-export type JobStatus = "opening" | "extracting" | "downloading" | "done" | "error";
+export type JobStatus = "opening" | "extracting" | "downloading" | "done" | "cancelled" | "error";
 
 export interface Job {
   id: string;
@@ -6,6 +6,8 @@ export interface Job {
   message: string;
   percent: number | null;
   filePath?: string;
+  /** Set instead of filePath when the job wrote directly to a user-chosen directory (see route.ts). */
+  savedPath?: string;
   error?: string;
   createdAt: number;
 }
@@ -13,11 +15,17 @@ export interface Job {
 type JobStore = Map<string, Job>;
 
 // Survive Next.js dev-mode HMR module reloads, same pattern as caching a Prisma client.
-const globalForJobs = globalThis as unknown as { __blobdlJobs?: JobStore; __blobdlTimers?: Map<string, NodeJS.Timeout> };
+const globalForJobs = globalThis as unknown as {
+  __blobdlJobs?: JobStore;
+  __blobdlTimers?: Map<string, NodeJS.Timeout>;
+  __blobdlAbort?: Map<string, AbortController>;
+};
 const jobs: JobStore = globalForJobs.__blobdlJobs ?? new Map();
 globalForJobs.__blobdlJobs = jobs;
 const cleanupTimers = globalForJobs.__blobdlTimers ?? new Map();
 globalForJobs.__blobdlTimers = cleanupTimers;
+const abortControllers = globalForJobs.__blobdlAbort ?? new Map();
+globalForJobs.__blobdlAbort = abortControllers;
 
 // Safety net for a client that starts a job and then never fetches the result
 // (closed tab, crashed browser, ...) — don't leak temp files/jobs forever.
@@ -47,11 +55,24 @@ export function updateJob(id: string, patch: Partial<Job>): void {
 
 export function deleteJob(id: string): void {
   jobs.delete(id);
+  abortControllers.delete(id);
   const timer = cleanupTimers.get(id);
   if (timer) {
     clearTimeout(timer);
     cleanupTimers.delete(id);
   }
+}
+
+export function registerAbortController(id: string, controller: AbortController): void {
+  abortControllers.set(id, controller);
+}
+
+/** Requests cancellation of a running job. The job itself resolves the abort asynchronously. */
+export function cancelJob(id: string): boolean {
+  const controller = abortControllers.get(id);
+  if (!controller) return false;
+  controller.abort();
+  return true;
 }
 
 export function scheduleOrphanCleanup(id: string, onCleanup: () => void): void {

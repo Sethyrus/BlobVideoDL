@@ -2,12 +2,15 @@
   "name": "blob-video-dl",
   "version": "1.0.0",
   "private": true,
+  "main": "electron/main.js",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "postinstall": "playwright install chromium && node scripts/setup-ffmpeg.mjs"
+    "electron:dev": "concurrently -k \"next dev\" \"wait-on http://localhost:3000 && electron .\"",
+    "dist:win": "next build && electron-builder --win",
+    "postinstall": "cross-env PLAYWRIGHT_BROWSERS_PATH=0 playwright install chromium && node scripts/setup-ffmpeg.mjs"
   },
   "dependencies": {
     "next": "15.5.23",
@@ -19,6 +22,37 @@
     "@types/node": "22.10.5",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
-    "typescript": "5.7.3"
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^43.4.1",
+    "electron-builder": "^26.15.3",
+    "typescript": "5.7.3",
+    "wait-on": "^8.0.2"
+  },
+  "overrides": {
+    "tar": "^7.5.22"
+  },
+  "build": {
+    "appId": "com.blobdl.app",
+    "productName": "Blob Video DL",
+    "directories": {
+      "output": "release"
+    },
+    "asar": false,
+    "files": [
+      ".next/**",
+      "node_modules/**",
+      "electron/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/ffmpeg",
+        "to": "ffmpeg"
+      }
+    ],
+    "win": {
+      "target": "nsis"
+    }
   }
 }

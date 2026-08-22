@@ -12,17 +12,28 @@ Esto también descarga Chromium (para Playwright) y vendoriza un binario de ffmp
 
 ## Uso
 
+### Como web (navegador)
+
 ```bash
 npm run dev
 ```
 
-Abre `http://localhost:3000`, pega el enlace de la página del vídeo y pulsa Descargar. Verás una barra de progreso con el porcentaje real (calculado a partir de la duración del vídeo y lo que ffmpeg ya ha procesado, no una animación falsa). El proceso completo puede tardar varios minutos con vídeos largos.
+Abre `http://localhost:3000`, pega el enlace de la página del vídeo y pulsa Descargar. Verás una barra de progreso con el porcentaje real (calculado a partir de la duración del vídeo y lo que ffmpeg ya ha procesado, no una animación falsa), y un botón "Cancelar" que aborta de verdad la extracción/descarga y borra lo que se hubiera bajado hasta ese momento. El archivo terminado se descarga al navegador de la forma habitual.
+
+### Como app de escritorio (Electron)
+
+```bash
+npm run electron:dev   # para desarrollar, con hot reload
+npm run dist:win       # genera un instalador de Windows en release/
+```
+
+La versión de escritorio añade un selector de carpeta nativo: ffmpeg escribe el `.mp4` directamente ahí, sin el paso intermedio de servirlo por HTTP y volver a "descargarlo" en el navegador. La última carpeta elegida se recuerda entre sesiones.
 
 ## Cómo funciona
 
 1. Se abre la página en un Chromium headless con `navigator.webdriver` camuflado (varios sitios rechazan inicializar el reproductor si detectan automatización).
 2. Se observa la red hasta encontrar la primera petición a un `.m3u8`/`.mp4`.
-3. Se descarga y remuxea con ffmpeg a un único `.mp4`, reenviando las cabeceras (Referer, User-Agent...) que usó el navegador — algunos CDN atan el token de acceso a ellas. El progreso se retransmite al navegador en tiempo real por Server-Sent Events mientras dura la descarga.
+3. Se descarga y remuxea con ffmpeg a un único `.mp4`, reenviando las cabeceras (Referer, User-Agent...) que usó el navegador — algunos CDN atan el token de acceso a ellas. El progreso se retransmite en tiempo real por Server-Sent Events mientras dura la descarga, y se puede cancelar en cualquier momento.
 
 ## Límites conocidos
 

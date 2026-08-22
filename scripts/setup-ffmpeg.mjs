@@ -5,29 +5,55 @@
 // the instant they try to open any network input (HTTP or HTTPS) on some newer
 // Linux kernels — reproduced here under WSL2. This build is actively maintained,
 // dynamically linked only against standard glibc libraries, and works.
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+//
+// Picks the archive matching the host OS (process.platform), since this script is
+// meant to be run on the machine you're building/packaging for (e.g. run it on
+// Windows to produce the Windows ffmpeg.exe for the Electron build). BtbN only
+// publishes Windows and Linux builds — macOS isn't supported by this script yet.
+import { existsSync, mkdirSync, rmSync, readdirSync, renameSync, chmodSync } from "node:fs";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 const VENDOR_DIR = path.join(process.cwd(), "vendor", "ffmpeg");
-const BIN_PATH = path.join(VENDOR_DIR, "ffmpeg");
-const ARCHIVE_URL =
-  "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz";
+
+const TARGETS = {
+  linux: {
+    archiveUrl: "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz",
+    archiveName: "ffmpeg.tar.xz",
+    binName: "ffmpeg",
+    extractedRelPath: ["bin", "ffmpeg"],
+  },
+  win32: {
+    archiveUrl: "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+    archiveName: "ffmpeg.zip",
+    binName: "ffmpeg.exe",
+    extractedRelPath: ["bin", "ffmpeg.exe"],
+  },
+};
 
 async function main() {
-  if (existsSync(BIN_PATH)) {
-    console.log(`[setup-ffmpeg] ya presente en ${BIN_PATH}, nada que hacer.`);
+  const target = TARGETS[process.platform];
+  if (!target) {
+    throw new Error(
+      `No hay build de ffmpeg configurado para process.platform="${process.platform}" (solo linux/win32 por ahora). ` +
+        `Añade una entrada en TARGETS o coloca el binario manualmente en ${VENDOR_DIR}.`
+    );
+  }
+
+  const binPath = path.join(VENDOR_DIR, target.binName);
+  if (existsSync(binPath)) {
+    console.log(`[setup-ffmpeg] ya presente en ${binPath}, nada que hacer.`);
     return;
   }
 
   mkdirSync(VENDOR_DIR, { recursive: true });
-  const archivePath = path.join(VENDOR_DIR, "ffmpeg.tar.xz");
+  const archivePath = path.join(VENDOR_DIR, target.archiveName);
   const extractDir = path.join(VENDOR_DIR, "_extract");
 
   console.log("[setup-ffmpeg] descargando build de ffmpeg (BtbN/FFmpeg-Builds)...");
-  const res = await fetch(ARCHIVE_URL, { redirect: "follow" });
+  const res = await fetch(target.archiveUrl, { redirect: "follow" });
   if (!res.ok || !res.body) {
     throw new Error(`Descarga fallida: HTTP ${res.status}`);
   }
@@ -35,20 +61,24 @@ async function main() {
 
   console.log("[setup-ffmpeg] extrayendo...");
   mkdirSync(extractDir, { recursive: true });
+  // `tar` extracts both .tar.xz and .zip out of the box on modern Linux and Windows (bsdtar) —
+  // avoids depending on POSIX-only tools (ls/mv/chmod) that don't exist on a bare Windows install.
   execFileSync("tar", ["xf", archivePath, "-C", extractDir], { stdio: "inherit" });
 
-  const [topLevelDir] = execFileSync("ls", [extractDir]).toString().trim().split("\n");
-  const extractedBin = path.join(extractDir, topLevelDir, "bin", "ffmpeg");
+  const [topLevelDir] = readdirSync(extractDir);
+  const extractedBin = path.join(extractDir, topLevelDir, ...target.extractedRelPath);
   if (!existsSync(extractedBin)) {
     throw new Error(`No se encontró el binario ffmpeg extraído en ${extractedBin}`);
   }
-  execFileSync("mv", [extractedBin, BIN_PATH]);
-  execFileSync("chmod", ["+x", BIN_PATH]);
+  renameSync(extractedBin, binPath);
+  if (process.platform !== "win32") {
+    chmodSync(binPath, 0o755);
+  }
 
   rmSync(archivePath, { force: true });
   rmSync(extractDir, { recursive: true, force: true });
 
-  console.log(`[setup-ffmpeg] listo: ${BIN_PATH}`);
+  console.log(`[setup-ffmpeg] listo: ${binPath}`);
 }
 
 main().catch((err) => {

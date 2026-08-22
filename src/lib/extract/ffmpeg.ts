@@ -5,7 +5,13 @@ import path from "node:path";
 // The npm ffmpeg-static / @ffmpeg-installer packages bundle old static builds
 // (johnvansickle.com, gnutls) that segfault on any network input under this
 // environment's kernel — see scripts/setup-ffmpeg.mjs for why we vendor our own.
-const ffmpegPath = path.join(process.cwd(), "vendor", "ffmpeg", "ffmpeg");
+//
+// BLOBDL_FFMPEG_PATH is set by electron/main.js in a packaged app, where the binary
+// lives under process.resourcesPath (extraResources) instead of the project's own
+// vendor/ffmpeg — process.cwd() inside a packaged Electron app isn't the project root.
+const ffmpegBinaryName = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+const ffmpegPath =
+  process.env.BLOBDL_FFMPEG_PATH || path.join(process.cwd(), "vendor", "ffmpeg", ffmpegBinaryName);
 
 export interface DownloadProgress {
   /** 0-100, or null when we don't yet know the total duration to compute a percentage. */
@@ -28,9 +34,11 @@ export function downloadToMp4(
   mediaUrl: string,
   headers: Record<string, string>,
   outPath: string,
-  onProgress?: (progress: DownloadProgress) => void
+  onProgress?: (progress: DownloadProgress) => void,
+  opts: { signal?: AbortSignal } = {}
 ): Promise<void> {
   const isHls = /\.m3u8(\?|$)/i.test(mediaUrl);
+  const signal = opts.signal;
 
   const headerLines =
     Object.entries(headers)
@@ -43,6 +51,10 @@ export function downloadToMp4(
   args.push("-movflags", "+faststart", "-progress", "pipe:1", "-nostats", "-y", outPath);
 
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(makeAbortError());
+      return;
+    }
     if (!existsSync(ffmpegPath)) {
       reject(
         new Error(`No se encontró el binario de ffmpeg en ${ffmpegPath}. Ejecuta "npm install" para descargarlo.`)
@@ -51,6 +63,13 @@ export function downloadToMp4(
     }
 
     const proc = spawn(ffmpegPath, args);
+
+    let aborted = false;
+    const onAbort = () => {
+      aborted = true;
+      proc.kill("SIGKILL");
+    };
+    signal?.addEventListener("abort", onAbort);
 
     let durationSeconds: number | null = null;
     let stderrTail = "";
@@ -94,8 +113,20 @@ export function downloadToMp4(
 
     proc.on("error", reject);
     proc.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`ffmpeg terminó con código ${code}:\n${stderrTail}`));
+      signal?.removeEventListener("abort", onAbort);
+      if (aborted) {
+        reject(makeAbortError());
+      } else if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`ffmpeg terminó con código ${code}:\n${stderrTail}`));
+      }
     });
   });
+}
+
+function makeAbortError(): Error {
+  const err = new Error("Descarga cancelada.");
+  err.name = "AbortError";
+  return err;
 }

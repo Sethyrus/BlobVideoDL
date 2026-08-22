@@ -34,8 +34,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ jobId: s
           close();
           return;
         }
-        send({ status: job.status, message: job.message, percent: job.percent, error: job.error });
-        if (job.status === "done" || job.status === "error") close();
+        send({
+          status: job.status,
+          message: job.message,
+          percent: job.percent,
+          error: job.error,
+          savedPath: job.savedPath,
+        });
+        if (job.status === "done" || job.status === "error" || job.status === "cancelled") close();
       }, POLL_MS);
 
       req.signal.addEventListener("abort", close);

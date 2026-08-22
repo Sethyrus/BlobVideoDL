@@ -18,10 +18,19 @@ export interface ExtractResult {
  */
 export async function extractMediaUrl(
   pageUrl: string,
-  opts: { timeoutMs?: number } = {}
+  opts: { timeoutMs?: number; signal?: AbortSignal } = {}
 ): Promise<ExtractResult> {
   const timeoutMs = opts.timeoutMs ?? 20000;
+  const signal = opts.signal;
+
+  if (signal?.aborted) throw makeAbortError();
+
   const browser = await chromium.launch({ headless: true });
+
+  const onAbort = () => {
+    browser.close().catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort);
 
   try {
     const context = await browser.newContext({ userAgent: USER_AGENT });
@@ -45,15 +54,26 @@ export async function extractMediaUrl(
     }
 
     const result = await found;
+    if (signal?.aborted) throw makeAbortError();
     if (!result) {
       throw new Error(
         `No se encontró ninguna URL .m3u8/.mp4 en ${pageUrl}. El sitio puede necesitar un extractor específico, estar caído, o el vídeo estar protegido con DRM.`
       );
     }
     return result;
+  } catch (err) {
+    if (signal?.aborted) throw makeAbortError();
+    throw err;
   } finally {
-    await browser.close();
+    signal?.removeEventListener("abort", onAbort);
+    await browser.close().catch(() => {});
   }
+}
+
+function makeAbortError(): Error {
+  const err = new Error("Extracción cancelada.");
+  err.name = "AbortError";
+  return err;
 }
 
 function waitForMediaResponse(page: Page, timeoutMs: number): Promise<ExtractResult | null> {

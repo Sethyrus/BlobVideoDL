@@ -9,6 +9,9 @@ vendor/
 out/
 next-env.d.ts
 
+# electron-builder output
+release/
+
 # debug
 npm-debug.*
 yarn-debug.*
