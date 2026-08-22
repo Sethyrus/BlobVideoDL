@@ -43,6 +43,14 @@ La versión de escritorio añade un selector de carpeta nativo: ffmpeg escribe e
 - **Frágil por diseño, como cualquier scraper de sitios de terceros** (yt-dlp incluido): un sitio puede cambiar su ofuscación o sus defensas anti-bot en cualquier momento. Ver [docs/SITES.md](./docs/SITES.md) para qué sitios están confirmados y cuáles no.
 - **Uso personal**: pensado para contenido sobre el que tienes derecho a hacer una copia, no como servicio para terceros.
 
+## Pendientes
+
+Cabos sueltos conocidos, sin decisión o sin verificar todavía — no son bugs del código, son huecos de "alguien tiene que decidir/probar esto":
+
+- **`LICENSE` sigue siendo el de la plantilla Expo original** (copyright de "650 Industries, Inc."), de cuando este proyecto arrancó como scaffold de Expo antes de reescribirse en Next.js. No se ha decidido si sustituirlo por una licencia propia, dejarlo así, o quitarlo (es una herramienta de uso personal, no publicada).
+- **El empaquetado de Windows (`npm run dist:win`) no se ha ejecutado nunca en una máquina Windows real.** La lógica de Electron (arranque, IPC, selector de carpeta, servidor embebido, descarga/cancelación) está verificada en Linux con una ventana real; falta confirmar que `electron-builder --win` genera tanto el instalador NSIS como el `.exe` portable y que ambos arrancan en Windows sin pasos manuales adicionales.
+- **Estado por sitio soportado** (`packed-site.example` regresó a fallar tras funcionar una vez, `example.net` sin confirmar): ver [docs/SITES.md](./docs/SITES.md), que es donde se mantiene esto actualizado.
+
 ## Documentación
 
 - [CLAUDE.md](./CLAUDE.md) / [AGENTS.md](./AGENTS.md) — arquitectura, decisiones técnicas y convenciones para quien (humano o agente) toque el código.

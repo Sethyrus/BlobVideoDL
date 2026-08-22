@@ -17,7 +17,7 @@ npm run dev        # Next.js dev server (plain browser at localhost:3000)
 npm run build      # production build
 npm start          # run the production build
 npm run electron:dev  # desktop shell: `next dev` + an Electron window pointed at it, with hot reload
-npm run dist:win   # `next build` + electron-builder: produces a Windows installer in release/
+npm run dist:win   # `next build` + electron-builder: produces an NSIS installer and a portable .exe in release/
 npx tsc --noEmit   # type-check (no test suite exists yet; electron/*.js is plain JS, not part of this check)
 ```
 
@@ -48,6 +48,7 @@ This is a job-based flow, not a single synchronous request — a full run (headl
   - Playwright's Chromium: installed with `PLAYWRIGHT_BROWSERS_PATH=0` (see the `postinstall` script), which puts it inside `node_modules/playwright-core/.local-browsers` — i.e. it just travels along with `node_modules` (which `build.files` already includes) with no extra config needed.
 - **`asar: false`** in the `build` config is required, not optional — both the ffmpeg binary and Playwright's Chromium must remain real executable files on disk; they can't be spawned from inside an `.asar` archive.
 - `scripts/setup-ffmpeg.mjs` picks the BtbN/FFmpeg-Builds archive matching `process.platform` — run it (via `npm install`) on the OS you're packaging for. It only knows about `linux`/`win32` today; BtbN doesn't publish macOS builds, so mac packaging needs a different ffmpeg source if it's ever added.
+- **`build.win.target` is `["nsis", "portable"]`** — `npm run dist:win` produces both a normal installer and a self-contained single-file `.exe` (electron-builder's "portable" target: self-extracts to a temp folder on each launch, no install/admin rights needed). The whole Electron pipeline (main process boot, preload/IPC bridge, embedded Next server, a real download+cancel through it) has been verified on Linux with a real `BrowserWindow`; the actual Windows packaging step (`electron-builder --win`) itself has not been run yet since that needs a Windows host — treat a first `dist:win` run as still needing a smoke test, not as a known-working path.
 
 ### Things that look like bugs but are deliberate
 
