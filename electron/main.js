@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, Menu } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
@@ -124,6 +124,11 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
+    // The app has no File/Edit/View functionality of its own — the default menu
+    // Electron provides is generic (undo/redo, devtools, zoom) and just adds
+    // visual noise to a single-window personal tool.
+    Menu.setApplicationMenu(null);
+
     if (!verifyVendorBinaries()) {
       app.quit();
       return;
