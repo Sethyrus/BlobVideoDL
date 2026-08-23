@@ -10,7 +10,8 @@
     "lint": "next lint",
     "electron:dev": "concurrently -k \"next dev\" \"wait-on http://localhost:3000 && electron .\"",
     "dist:win": "next build && electron-builder --win",
-    "postinstall": "cross-env PLAYWRIGHT_BROWSERS_PATH=0 playwright install chromium && node scripts/setup-ffmpeg.mjs"
+    "postinstall": "cross-env PLAYWRIGHT_BROWSERS_PATH=0 playwright install chromium && node scripts/setup-ffmpeg.mjs",
+    "generate-icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {
     "next": "15.5.23",
@@ -26,6 +27,8 @@
     "cross-env": "^7.0.3",
     "electron": "^43.4.1",
     "electron-builder": "^26.15.3",
+    "png-to-ico": "^3.0.2",
+    "sharp": "0.34.5",
     "typescript": "5.7.3",
     "wait-on": "^8.0.2"
   },
@@ -45,6 +48,10 @@
       "!.next/cache/**",
       "node_modules/**",
       "!node_modules/@next/swc-*/**",
+      "!node_modules/sharp/**",
+      "!node_modules/@img/**",
+      "!node_modules/png-to-ico/**",
+      "!node_modules/pngjs/**",
       "electron/**",
       "package.json"
     ],
@@ -55,11 +62,16 @@
       }
     ],
     "win": {
-      "target": ["nsis"]
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
     }
   }
 }

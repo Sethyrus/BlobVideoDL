@@ -86,6 +86,10 @@ function createWindow(url) {
   mainWindow = new BrowserWindow({
     width: 760,
     height: 640,
+    // A packaged app already gets its window/taskbar icon from the .exe itself
+    // (see build.win.icon in package.json) — this only matters for `electron:dev`,
+    // which runs the unpackaged electron.exe and would otherwise show its default icon.
+    icon: path.join(PROJECT_ROOT, "build", "icon.ico"),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
