@@ -5,6 +5,10 @@ import type { MediaCandidate } from "./browser";
 // size check keep that junk out of the candidate list the user has to pick from.
 const JUNK_URL_RE = /(?:blank|placeholder|sample|silent)[^/?]*\.(?:mp4|m3u8)(?:$|\?)/i;
 const JUNK_HOST_RE = /^(?:cdn\.)?plyr\.io$/i;
+// Documentation/i18n placeholders that leak into page JS ("https://example.com/video.mp4"
+// as an upload-form hint, etc.) — never a real stream.
+const PLACEHOLDER_HOST_RE =
+  /^(?:www\.)?(?:example|test|demo|invalid)\.(?:com|net|org|io|dev)$/i;
 const MIN_MP4_BYTES = 2 * 1024 * 1024;
 const MASTER_M3U8_HINT_RE = /#EXT-X-STREAM-INF/i;
 const STREAM_INF_RESOLUTION_RE = /RESOLUTION=(\d+)x(\d+)/i;
@@ -52,8 +56,8 @@ export async function filterAndExpand(
       if (signal?.aborted) return;
 
       if (candidate.kind === "mp4") {
-        const bytes = await probeBytes(candidate.mediaUrl, candidate.headers, signal);
-        if (bytes !== null && bytes < MIN_MP4_BYTES) {
+        const { bytes, dead } = await probeBytes(candidate.mediaUrl, candidate.headers, signal);
+        if (dead || (bytes !== null && bytes < MIN_MP4_BYTES)) {
           discarded++;
           return;
         }
@@ -126,7 +130,11 @@ function toAnalyzed(candidate: MediaCandidate, bytes: number | null): AnalyzedCa
 function isPatternJunk(candidate: MediaCandidate): boolean {
   try {
     const url = new URL(candidate.mediaUrl);
-    return JUNK_URL_RE.test(url.pathname + url.search) || JUNK_HOST_RE.test(url.hostname);
+    return (
+      JUNK_URL_RE.test(url.pathname + url.search) ||
+      JUNK_HOST_RE.test(url.hostname) ||
+      PLACEHOLDER_HOST_RE.test(url.hostname)
+    );
   } catch {
     return true;
   }
@@ -136,25 +144,37 @@ function pixelCount(c: AnalyzedCandidate): number {
   return (c.width ?? 0) * (c.height ?? 0);
 }
 
+/**
+ * Returns the mp4's size when the server reports one, plus whether the URL is
+ * definitively dead (both HEAD and range-GET answered 4xx/5xx) — dead placeholder
+ * links from page JS must not reach the candidate list. Network errors stay
+ * fail-open (some CDNs just dislike probing).
+ */
 async function probeBytes(
   mediaUrl: string,
   headers: Record<string, string>,
   signal?: AbortSignal
-): Promise<number | null> {
+): Promise<{ bytes: number | null; dead: boolean }> {
+  let sawServerError = false;
   try {
     let res = await fetch(mediaUrl, { method: "HEAD", headers, signal });
     if (!res.ok) {
+      sawServerError = res.status >= 400;
       res = await fetch(mediaUrl, { headers: { ...headers, Range: "bytes=0-0" }, signal });
+      if (!res.ok) sawServerError = sawServerError && res.status >= 400;
     }
     const contentLength = res.headers.get("content-length");
-    if (contentLength && Number.isFinite(Number(contentLength))) return Number(contentLength);
+    if (contentLength && Number.isFinite(Number(contentLength))) {
+      return { bytes: Number(contentLength), dead: false };
+    }
     // Range replies report the full size in "bytes 0-0/12345".
     const match = res.headers.get("content-range")?.match(/\/(\d+)$/);
-    if (match) return Number(match[1]);
+    if (match) return { bytes: Number(match[1]), dead: false };
   } catch {
     // Network hiccup — leave size unknown rather than discarding.
+    return { bytes: null, dead: false };
   }
-  return null;
+  return { bytes: null, dead: sawServerError };
 }
 
 interface MasterVariant {

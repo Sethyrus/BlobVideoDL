@@ -22,8 +22,18 @@ const MAX_URLS_PER_BODY = 10;
 // Collecting every candidate means we can't resolve on first match. Instead, once the
 // first one shows up we keep listening for a short grace window to catch slower
 // arrivals (the site's resolve-API response, quality variants) and then stop, rather
-// than always burning the whole timeout.
+// than always burning the whole timeout. Each *new* candidate resets the window,
+// bounded overall by timeoutMs. The minimum window keeps junk body matches (i18n
+// placeholders, player configs) from closing collection before a click-gated player
+// even had the chance to start.
 const FIRST_FOUND_GRACE_MS = 6000;
+const MIN_COLLECT_MS = 12000;
+// Some players only start (and expose the stream) after a user gesture on a
+// play control inside an iframe — sometimes behind an automatic challenge the
+// client solves itself (proof-of-work). If no real media request has been seen
+// by these offsets after navigation, poke the frames' play controls.
+const PLAYER_POKE_DELAYS_MS = [3000, 9000, 15000];
+const PLAY_CONTROL_SELECTOR = "video, [class*='play' i], [role='button']";
 
 export interface MediaCandidate {
   mediaUrl: string;
@@ -88,14 +98,24 @@ export async function extractMediaCandidates(
       // some sites don't need/allow this; ignore
     }
 
-    let candidates = await collection;
+    const pokeTimers = PLAYER_POKE_DELAYS_MS.map((delay) =>
+      setTimeout(() => {
+        if (!collection.hasNetworkFind()) void pokePlayControls(page);
+      }, delay)
+    );
 
-    if (signal?.aborted) throw makeAbortError();
-    if (candidates.length === 0) {
-      candidates = await extractFromFrames(page, pageUrl);
+    try {
+      let candidates = await collection.done;
+
+      if (signal?.aborted) throw makeAbortError();
+      if (candidates.length === 0) {
+        candidates = await extractFromFrames(page, pageUrl);
+      }
+      if (signal?.aborted) throw makeAbortError();
+      return candidates;
+    } finally {
+      for (const timer of pokeTimers) clearTimeout(timer);
     }
-    if (signal?.aborted) throw makeAbortError();
-    return candidates;
   } catch (err) {
     if (signal?.aborted) throw makeAbortError();
     throw err;
@@ -115,54 +135,89 @@ function collectNetworkCandidates(
   page: Page,
   pageUrl: string,
   timeoutMs: number
-): Promise<MediaCandidate[]> {
-  return new Promise((resolve) => {
-    const seen = new Set<string>();
-    const found: MediaCandidate[] = [];
-    let finished = false;
-    let graceTimer: ReturnType<typeof setTimeout> | null = null;
+): { done: Promise<MediaCandidate[]>; hasNetworkFind: () => boolean } {
+  const start = Date.now();
+  const seen = new Set<string>();
+  const found: MediaCandidate[] = [];
+  let networkFound = false;
+  let finished = false;
+  let graceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timer);
-      if (graceTimer) clearTimeout(graceTimer);
-      resolve(found);
-    };
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    if (graceTimer) clearTimeout(graceTimer);
+    resolvePromise(found);
+  };
 
-    const timer = setTimeout(finish, timeoutMs);
+  let resolvePromise!: (value: MediaCandidate[]) => void;
+  const done = new Promise<MediaCandidate[]>((resolve) => {
+    resolvePromise = resolve;
+  });
 
-    const add = (candidate: MediaCandidate) => {
-      if (finished || seen.has(candidate.mediaUrl)) return;
-      seen.add(candidate.mediaUrl);
-      found.push(candidate);
-      if (!graceTimer) graceTimer = setTimeout(finish, FIRST_FOUND_GRACE_MS);
-    };
+  const timer = setTimeout(finish, timeoutMs);
 
-    page.on("response", (res) => {
-      if (finished) return;
-      const url = res.url();
-      if (MEDIA_URL_RE.test(url)) {
-        add({
-          mediaUrl: url,
-          headers: resultFor(url, pageUrl).headers,
-          kind: kindOf(url),
-          source: "network",
-        });
-        return;
-      }
-      void sniffResponseBody(res).then((urls) => {
-        for (const mediaUrl of urls) {
-          add({
-            mediaUrl,
-            headers: resultFor(mediaUrl, pageUrl).headers,
-            kind: kindOf(mediaUrl),
-            source: "body",
-          });
-        }
+  /** Resets the grace window on every genuinely new candidate, never closing
+   *  before MIN_COLLECT_MS so early junk can't starve a slow player. */
+  const scheduleGraceClose = () => {
+    if (graceTimer) clearTimeout(graceTimer);
+    const remaining = Math.max(FIRST_FOUND_GRACE_MS, MIN_COLLECT_MS - (Date.now() - start));
+    graceTimer = setTimeout(finish, remaining);
+  };
+
+  const add = (candidate: MediaCandidate) => {
+    if (finished || seen.has(candidate.mediaUrl)) return;
+    seen.add(candidate.mediaUrl);
+    found.push(candidate);
+    if (candidate.source === "network") networkFound = true;
+    scheduleGraceClose();
+  };
+
+  page.on("response", (res) => {
+    if (finished) return;
+    const url = res.url();
+    if (MEDIA_URL_RE.test(url)) {
+      add({
+        mediaUrl: url,
+        headers: resultFor(url, pageUrl).headers,
+        kind: kindOf(url),
+        source: "network",
       });
+      return;
+    }
+    void sniffResponseBody(res).then((urls) => {
+      for (const mediaUrl of urls) {
+        add({
+          mediaUrl,
+          headers: resultFor(mediaUrl, pageUrl).headers,
+          kind: kindOf(mediaUrl),
+          source: "body",
+        });
+      }
     });
   });
+
+  return { done, hasNetworkFind: () => networkFound };
+}
+
+/**
+ * Clicks the first few play-looking controls of every frame. Generic heuristic —
+ * sites that gate playback behind a "click to prove you're human" overlay usually
+ * solve their own challenge (PoW/captcha token) right after and start the player.
+ */
+async function pokePlayControls(page: Page): Promise<void> {
+  for (const frame of page.frames()) {
+    const controls = frame.locator(PLAY_CONTROL_SELECTOR);
+    const count = Math.min(await controls.count().catch(() => 0), 3);
+    for (let i = 0; i < count; i++) {
+      try {
+        await controls.nth(i).click({ timeout: 1500, force: true });
+      } catch {
+        // Not clickable / frame gone — try the next one.
+      }
+    }
+  }
 }
 
 /**
