@@ -14,9 +14,10 @@ export const maxDuration = 600;
 // frame grab both hit the remote CDN, so keep this polite.
 const ENRICH_CONCURRENCY = 3;
 
-// Sites gated behind a human-solved captcha/verification never expose media on a
-// headless pass. Interactive mode opens a real visible browser window so the user
-// can solve it by hand, so it needs far more time than the default headless run.
+// Some sites need a human in the loop before they ever expose media on a headless
+// pass — a verification challenge, a click-to-play gate, a stubborn consent banner.
+// Manual mode opens a real visible browser window so the user can handle it by hand,
+// so it needs far more time than the default headless run.
 const INTERACTIVE_TIMEOUT_MS = 5 * 60 * 1000;
 
 export async function POST(req: NextRequest) {
@@ -27,10 +28,14 @@ export async function POST(req: NextRequest) {
   if (!pageUrl) {
     return Response.json({ error: 'Falta el campo "url".' }, { status: 400 });
   }
+  let parsedUrl: URL;
   try {
-    new URL(pageUrl);
+    parsedUrl = new URL(pageUrl);
   } catch {
     return Response.json({ error: "La URL no es válida." }, { status: 400 });
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    return Response.json({ error: "Solo se admiten URLs http/https." }, { status: 400 });
   }
 
   const jobId = crypto.randomUUID();
@@ -49,7 +54,7 @@ async function runAnalyzeJob(jobId: string, pageUrl: string, interactive: boolea
     updateJob(jobId, {
       status: "opening",
       message: interactive
-        ? "Se abrió una ventana del navegador. Resuelve la verificación en ella y espera a que el vídeo empiece a reproducirse; la ventana se cerrará sola. Puedes pulsar Cancelar en cualquier momento."
+        ? "Se abrió una ventana del navegador. Interactúa con la página si hace falta (verificación, clic en reproducir, etc.) y espera a que el vídeo empiece; la ventana se cerrará sola. Puedes pulsar Cancelar en cualquier momento."
         : "Escaneando la web y buscando medios…",
       percent: null,
     });
@@ -58,12 +63,6 @@ async function runAnalyzeJob(jobId: string, pageUrl: string, interactive: boolea
       pageUrl,
       interactive ? { signal, headless: false, timeoutMs: INTERACTIVE_TIMEOUT_MS } : { signal }
     );
-    if (interactive) {
-      console.log(
-        `[analyze:interactive] ${raw.length} candidatos crudos:`,
-        raw.map((c) => `${c.kind} ${c.source} ${c.mediaUrl}`)
-      );
-    }
     if (raw.length === 0) {
       throw new Error(
         `No se encontró ninguna URL .m3u8/.mp4 en ${pageUrl}. El sitio puede necesitar un extractor específico, estar caído, o el vídeo estar protegido con DRM.`
@@ -77,9 +76,6 @@ async function runAnalyzeJob(jobId: string, pageUrl: string, interactive: boolea
     });
 
     const { kept, discarded } = await filterAndExpand(raw, { signal });
-    if (interactive) {
-      console.log(`[analyze:interactive] tras filtrar: ${kept.length} válidos, ${discarded} descartados`);
-    }
     if (kept.length === 0) {
       throw new Error(
         discarded > 0
@@ -151,6 +147,9 @@ async function runAnalyzeJob(jobId: string, pageUrl: string, interactive: boolea
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    // A cancelled/failed job never reaches the success path below — without this it
+    // would stay in memory forever instead of expiring like a finished job does.
+    scheduleAnalyzeCleanup(jobId);
   }
 }
 

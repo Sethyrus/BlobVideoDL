@@ -1,4 +1,6 @@
-import { getJob } from "@/lib/jobs";
+import { getJob, cancelJob } from "@/lib/jobs";
+
+const TERMINAL_STATUSES = new Set(["done", "error", "cancelled"]);
 
 export const runtime = "nodejs";
 
@@ -16,6 +18,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ jobId: s
         if (closed) return;
         closed = true;
         clearInterval(interval);
+        // Reached when the client disconnects (tab closed, navigated away) before the
+        // job finished on its own — without this the browser/ffmpeg process behind it
+        // would keep running indefinitely with nobody left to see the result.
+        const job = getJob(jobId);
+        if (job && !TERMINAL_STATUSES.has(job.status)) {
+          cancelJob(jobId);
+        }
         try {
           controller.close();
         } catch {
@@ -40,10 +49,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ jobId: s
           percent: job.percent,
           error: job.error,
           savedPath: job.savedPath,
+          fileName: job.fileName,
           candidates: job.candidates,
           discardedCount: job.discardedCount,
         });
-        if (job.status === "done" || job.status === "error" || job.status === "cancelled") close();
+        if (TERMINAL_STATUSES.has(job.status)) close();
       }, POLL_MS);
 
       req.signal.addEventListener("abort", close);

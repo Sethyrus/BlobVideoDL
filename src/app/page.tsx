@@ -26,7 +26,7 @@ declare global {
 
 type Phase =
   | { kind: "idle" }
-  | { kind: "analyzing"; message: string; percent: number | null; jobId: string }
+  | { kind: "analyzing"; message: string; percent: number | null; jobId: string; interactive: boolean }
   | { kind: "results"; candidates: MediaCandidate[]; discarded: number }
   | { kind: "downloading"; message: string; percent: number | null; jobId: string }
   | { kind: "error"; message: string };
@@ -37,8 +37,15 @@ interface StreamEvent {
   percent: number | null;
   error?: string;
   savedPath?: string;
+  fileName?: string;
   candidates?: MediaCandidate[];
   discardedCount?: number;
+}
+
+function formatElapsed(totalSeconds: number): string {
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
 }
 
 function formatBytes(bytes: number): string {
@@ -77,7 +84,8 @@ export default function Home() {
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [outputDir, setOutputDir] = useState<string | null>(null);
   const [isElectron, setIsElectron] = useState(false);
-  const [manualCaptcha, setManualCaptcha] = useState(false);
+  const [manualMode, setManualMode] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
 
   useEffect(() => {
     if (!window.electronAPI) return;
@@ -91,6 +99,20 @@ export default function Home() {
     const dir = await window.electronAPI?.chooseDirectory();
     if (dir) setOutputDir(dir);
   }
+
+  // Manual mode can leave the window open for minutes while the user interacts with
+  // it themselves — this gives the web UI a heartbeat so it doesn't look frozen.
+  const analyzingJobId = phase.kind === "analyzing" ? phase.jobId : null;
+  const analyzingInteractive = phase.kind === "analyzing" ? phase.interactive : false;
+  useEffect(() => {
+    if (!analyzingJobId || !analyzingInteractive) {
+      setElapsedSec(0);
+      return;
+    }
+    setElapsedSec(0);
+    const interval = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(interval);
+  }, [analyzingJobId, analyzingInteractive]);
 
   /** Subscribes to a job's SSE stream and forwards every event to `onEvent`.
    *  Resolves with the job's final status ("done" or "cancelled"). */
@@ -145,7 +167,7 @@ export default function Home() {
 
       const { jobId } = await res.json();
       setActiveJobId(jobId);
-      setPhase({ kind: "analyzing", message: "Enviando…", percent: null, jobId });
+      setPhase({ kind: "analyzing", message: "Enviando…", percent: null, jobId, interactive });
 
       let candidates: MediaCandidate[] = [];
       let discarded = 0;
@@ -159,6 +181,7 @@ export default function Home() {
           message: data.message,
           percent: data.percent,
           jobId,
+          interactive,
         });
       });
 
@@ -173,12 +196,7 @@ export default function Home() {
   async function handleAnalyze(e: React.FormEvent) {
     e.preventDefault();
     if (!url.trim()) return;
-    await runAnalyze(url, manualCaptcha);
-  }
-
-  async function handleRetryInteractive() {
-    if (!url.trim()) return;
-    await runAnalyze(url, true);
+    await runAnalyze(url, manualMode);
   }
 
   async function handleDownload(candidate: MediaCandidate) {
@@ -199,9 +217,11 @@ export default function Home() {
       const { jobId } = await res.json();
       setActiveJobId(jobId);
       let savedPath: string | undefined;
+      let fileName: string | undefined;
 
       const finalStatus = await watchJob(jobId, (data) => {
         savedPath = data.savedPath;
+        fileName = data.fileName;
         setPhase({ kind: "downloading", message: data.message, percent: data.percent, jobId });
       });
 
@@ -216,7 +236,7 @@ export default function Home() {
         setNotice(`Guardado en: ${savedPath}`);
       } else {
         setPhase({ kind: "downloading", message: "Guardando en el navegador…", percent: 100, jobId });
-        await triggerBrowserDownload(jobId, `video-${candidate.height ? candidate.height + "p" : ""}.mp4`);
+        await triggerBrowserDownload(jobId, fileName || "video.mp4");
         setPhase({ kind: "idle" });
       }
     } catch (err) {
@@ -266,11 +286,11 @@ export default function Home() {
         <label>
           <input
             type="checkbox"
-            checked={manualCaptcha}
-            onChange={(e) => setManualCaptcha(e.target.checked)}
+            checked={manualMode}
+            onChange={(e) => setManualMode(e.target.checked)}
             disabled={busy}
           />
-          {" "}Modo manual - abre una ventana visible para mayor compatibilidad, resolver capchas, etc. La descarga comenzará cuando se inicie la reproducción del vídeo.
+          {" "}Modo manual - abre una ventana visible para mayor compatibilidad, resolver captchas, etc. El análisis continuará cuando se inicie la reproducción del vídeo.
         </label>
       </div>
       {isElectron && (
@@ -290,7 +310,10 @@ export default function Home() {
               style={progress.percent !== null ? { width: `${progress.percent}%` } : undefined}
             />
           </div>
-          <p className="status">{progress.message}</p>
+          <p className="status">
+            {progress.message}
+            {analyzingInteractive && ` (${formatElapsed(elapsedSec)})`}
+          </p>
           <button type="button" className="secondary" onClick={handleCancel}>
             Cancelar
           </button>
@@ -352,9 +375,10 @@ export default function Home() {
       {phase.kind === "error" && (
         <>
           <p className="status error">{phase.message}</p>
-          <button type="button" className="secondary" onClick={handleRetryInteractive}>
-            Reintentar con ventana visible
-          </button>
+          <p className="status">
+            Si el sitio necesita verificación previa o un clic para reproducir, activa
+            &quot;Modo manual&quot; arriba y vuelve a analizar.
+          </p>
         </>
       )}
       {notice && <p className="status">{notice}</p>}

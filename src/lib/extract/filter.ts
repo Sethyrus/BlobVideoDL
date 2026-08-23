@@ -47,6 +47,15 @@ export async function filterAndExpand(
   const expanded: AnalyzedCandidate[] = [];
   let discarded = 0;
 
+  // A DASH manifest's own init/media segments (init-*.mp4, chunk-*.mp4) live under the
+  // same directory and often get sniffed as standalone "mp4" candidates — they're never
+  // a real, independently downloadable file, only pieces of the manifest right next to
+  // them, so any mp4 candidate under a manifest's directory is dropped below.
+  const dashDirs = candidates
+    .filter((c) => c.kind === "dash")
+    .map((c) => manifestDir(c.mediaUrl))
+    .filter((d): d is ManifestDir => d !== null);
+
   await Promise.all(
     candidates.map(async (candidate) => {
       if (isPatternJunk(candidate)) {
@@ -56,6 +65,10 @@ export async function filterAndExpand(
       if (signal?.aborted) return;
 
       if (candidate.kind === "mp4") {
+        if (isUnderManifestDir(candidate.mediaUrl, dashDirs)) {
+          discarded++;
+          return;
+        }
         const { bytes, dead } = await probeBytes(candidate.mediaUrl, candidate.headers, signal);
         if (dead || (bytes !== null && bytes < MIN_MP4_BYTES)) {
           discarded++;
@@ -66,8 +79,13 @@ export async function filterAndExpand(
       }
 
       if (candidate.kind === "dash") {
-        // A DASH manifest (.mpd) isn't a downloadable file itself — nothing to
-        // size-check or parse as an HLS playlist. ffmpeg resolves it at download time.
+        // Fetching the manifest doubles as a liveness check, mirroring mp4's dead-link
+        // probe — ffmpeg itself resolves the manifest's actual media at download time.
+        const manifest = await fetchManifest(candidate, signal);
+        if (!manifest || !/<MPD[\s>]/i.test(manifest)) {
+          discarded++;
+          return;
+        }
         expanded.push(toAnalyzed(candidate, null));
         return;
       }
@@ -149,6 +167,30 @@ function isPatternJunk(candidate: MediaCandidate): boolean {
 
 function pixelCount(c: AnalyzedCandidate): number {
   return (c.width ?? 0) * (c.height ?? 0);
+}
+
+interface ManifestDir {
+  origin: string;
+  dir: string;
+}
+
+function manifestDir(mediaUrl: string): ManifestDir | null {
+  try {
+    const url = new URL(mediaUrl);
+    return { origin: url.origin, dir: url.pathname.slice(0, url.pathname.lastIndexOf("/") + 1) };
+  } catch {
+    return null;
+  }
+}
+
+function isUnderManifestDir(mediaUrl: string, dirs: ManifestDir[]): boolean {
+  if (dirs.length === 0) return false;
+  try {
+    const url = new URL(mediaUrl);
+    return dirs.some((d) => d.origin === url.origin && url.pathname.startsWith(d.dir));
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -4,6 +4,7 @@ import { mkdtemp, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { downloadToMp4 } from "@/lib/extract/ffmpeg";
+import { filenameFor } from "@/lib/filename";
 import { createJob, updateJob, registerAbortController, scheduleOrphanCleanup } from "@/lib/jobs";
 
 export const runtime = "nodejs";
@@ -28,10 +29,14 @@ export async function POST(req: NextRequest) {
   if (!mediaUrl) {
     return Response.json({ error: 'Falta el campo "url".' }, { status: 400 });
   }
+  let parsedUrl: URL;
   try {
-    new URL(mediaUrl);
+    parsedUrl = new URL(mediaUrl);
   } catch {
     return Response.json({ error: "La URL no es válida." }, { status: 400 });
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    return Response.json({ error: "Solo se admiten URLs http/https." }, { status: 400 });
   }
 
   const jobId = crypto.randomUUID();
@@ -39,22 +44,6 @@ export async function POST(req: NextRequest) {
   runJob(jobId, mediaUrl, headers, outputDir);
 
   return Response.json({ jobId }, { status: 202 });
-}
-
-function filenameFor(mediaUrl: string): string {
-  let slug = "video";
-  try {
-    slug =
-      new URL(mediaUrl).pathname
-        .split("/")
-        .filter(Boolean)
-        .pop()
-        ?.replace(/\.(m3u8|mp4)$/i, "")
-        .replace(/[^a-zA-Z0-9_-]/g, "") || "video";
-  } catch {
-    // keep fallback
-  }
-  return `${slug}-${Date.now()}.mp4`;
 }
 
 async function runJob(
@@ -71,6 +60,7 @@ async function runJob(
   // not a temp file. Plain-browser mode keeps the old temp dir + /file + blob-download flow.
   let tempDir: string | null = null;
   let outPath: string | null = null;
+  const fileName = filenameFor(mediaUrl);
 
   try {
     updateJob(jobId, {
@@ -80,7 +70,7 @@ async function runJob(
     });
 
     if (outputDir) {
-      outPath = path.join(outputDir, filenameFor(mediaUrl));
+      outPath = path.join(outputDir, fileName);
     } else {
       tempDir = await mkdtemp(path.join(tmpdir(), "blobdl-"));
       outPath = path.join(tempDir, "output.mp4");
@@ -99,7 +89,7 @@ async function runJob(
     if (outputDir) {
       updateJob(jobId, { status: "done", message: "Listo.", percent: 100, savedPath: outPath });
     } else {
-      updateJob(jobId, { status: "done", message: "Listo.", percent: 100, filePath: outPath });
+      updateJob(jobId, { status: "done", message: "Listo.", percent: 100, filePath: outPath, fileName });
       scheduleOrphanCleanup(jobId, () => {
         if (tempDir) rm(tempDir, { recursive: true, force: true }).catch(() => {});
       });
@@ -123,5 +113,8 @@ async function runJob(
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    // A cancelled/failed job never reaches the success path above — without this it
+    // would stay in memory forever instead of expiring like a finished job does.
+    scheduleOrphanCleanup(jobId, () => {});
   }
 }

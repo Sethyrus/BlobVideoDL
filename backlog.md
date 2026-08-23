@@ -6,3 +6,4 @@
 - Icono
 - Pruebas build y velocidad de arranque
 - Mejoras interfaz app escritorio
+  - Quitar o contextualizar menús de "File", "Edit", "View", ...

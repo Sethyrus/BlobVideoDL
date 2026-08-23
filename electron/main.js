@@ -42,6 +42,46 @@ function writeSettings(patch) {
 
 let mainWindow;
 
+/**
+ * Checks the ffmpeg/ffprobe paths set above actually exist before the app relies on
+ * them — otherwise the first failure a user sees is an opaque ENOENT deep inside a
+ * download, instead of a clear message at startup.
+ */
+function verifyVendorBinaries() {
+  if (!app.isPackaged) return true;
+  const missing = [process.env.BLOBDL_FFMPEG_PATH, process.env.BLOBDL_FFPROBE_PATH].filter(
+    (p) => !fs.existsSync(p)
+  );
+  if (missing.length > 0) {
+    dialog.showErrorBox(
+      "Faltan componentes necesarios",
+      `No se encontraron estos archivos necesarios para el funcionamiento de la app:\n\n${missing.join(
+        "\n"
+      )}\n\nReinstala la aplicación.`
+    );
+    return false;
+  }
+  return true;
+}
+
+// jobs.ts (bundled into the embedded Next server, which runs inside this same
+// process when packaged — see startEmbeddedServer) keeps its job/AbortController
+// maps on globalThis specifically so they survive HMR; that also makes them reachable
+// from here without any extra plumbing, which is what lets us abort in-flight
+// extraction/download jobs (killing their Playwright/ffmpeg child processes) instead
+// of leaving them orphaned when the user quits the app.
+function cancelAllServerJobs() {
+  const controllers = globalThis.__blobdlAbort;
+  if (!controllers) return;
+  for (const controller of controllers.values()) {
+    try {
+      controller.abort();
+    } catch {
+      // best effort
+    }
+  }
+}
+
 function createWindow(url) {
   mainWindow = new BrowserWindow({
     width: 760,
@@ -69,30 +109,54 @@ async function startEmbeddedServer() {
   });
 }
 
-app.whenReady().then(async () => {
-  ipcMain.handle("choose-directory", async () => {
-    const result = await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory"] });
-    if (result.canceled || !result.filePaths[0]) return null;
-    writeSettings({ lastDirectory: result.filePaths[0] });
-    return result.filePaths[0];
-  });
-
-  ipcMain.handle("get-last-directory", () => readSettings().lastDirectory ?? null);
-
-  if (app.isPackaged) {
-    await startEmbeddedServer();
-    createWindow(`http://localhost:${EMBEDDED_SERVER_PORT}`);
-  } else {
-    createWindow(DEV_SERVER_URL);
-  }
-
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow(app.isPackaged ? `http://localhost:${EMBEDDED_SERVER_PORT}` : DEV_SERVER_URL);
+// A second launch of the portable .exe would otherwise try to bind
+// EMBEDDED_SERVER_PORT again and fail/hang with no explanation — focus the existing
+// window instead.
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
     }
   });
-});
 
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
-});
+  app.whenReady().then(async () => {
+    if (!verifyVendorBinaries()) {
+      app.quit();
+      return;
+    }
+
+    ipcMain.handle("choose-directory", async () => {
+      const result = await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory"] });
+      if (result.canceled || !result.filePaths[0]) return null;
+      writeSettings({ lastDirectory: result.filePaths[0] });
+      return result.filePaths[0];
+    });
+
+    ipcMain.handle("get-last-directory", () => readSettings().lastDirectory ?? null);
+
+    if (app.isPackaged) {
+      await startEmbeddedServer();
+      createWindow(`http://localhost:${EMBEDDED_SERVER_PORT}`);
+    } else {
+      createWindow(DEV_SERVER_URL);
+    }
+
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow(app.isPackaged ? `http://localhost:${EMBEDDED_SERVER_PORT}` : DEV_SERVER_URL);
+      }
+    });
+  });
+
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin") app.quit();
+  });
+
+  app.on("before-quit", () => {
+    cancelAllServerJobs();
+  });
+}

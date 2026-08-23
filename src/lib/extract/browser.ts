@@ -1,4 +1,4 @@
-import { chromium, type Page, type Response } from "playwright";
+import { chromium, type Frame, type Page, type Response } from "playwright";
 
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
@@ -29,10 +29,10 @@ const MAX_URLS_PER_BODY = 10;
 // even had the chance to start.
 const FIRST_FOUND_GRACE_MS = 6000;
 const MIN_COLLECT_MS = 12000;
-// In interactive (headed) mode the first candidate after a solved captcha is often a
-// real pre-roll/mid-roll ad, not the target content — give it enough room to finish
-// playing before closing collection, instead of the short grace window meant for the
-// unattended flow.
+// In manual (headed) mode the first candidate after the user interacts with the page
+// is sometimes a real pre-roll/mid-roll ad, not the target content — give it enough
+// room to finish playing before closing collection, instead of the short grace window
+// meant for the unattended flow.
 const INTERACTIVE_GRACE_MS = 60000;
 // Some players only start (and expose the stream) after a user gesture on a
 // play control inside an iframe — sometimes behind an automatic challenge the
@@ -40,6 +40,9 @@ const INTERACTIVE_GRACE_MS = 60000;
 // by these offsets after navigation, poke the frames' play controls.
 const PLAYER_POKE_DELAYS_MS = [3000, 9000, 15000];
 const PLAY_CONTROL_SELECTOR = "video, [class*='play' i], [role='button']";
+// Never poke inside a known captcha/consent widget — clicking blindly into one of
+// these mid-challenge can corrupt or reset it instead of starting the player.
+const UNSAFE_FRAME_HOST_RE = /(?:recaptcha|hcaptcha|turnstile|challenges\.cloudflare\.com)/i;
 
 export interface MediaCandidate {
   mediaUrl: string;
@@ -59,9 +62,11 @@ export interface MediaCandidate {
  * 2. Response bodies of text-like responses (example.net resolves its stream via an
  *    internal API whose JSON carries the signed .m3u8, and its anti-bot scripts
  *    navigate the page away before the player ever requests the manifest).
- * 3. Frame HTML as a last resort (packed-site.example ships the signed URL obfuscated with
- *    the Dean Edwards packer inside the player iframe; its JWPlayer setup races its
- *    own jwplayer.js load and sometimes never starts, so nothing hits the network).
+ * 3. Frame HTML, scanned unconditionally and merged with whatever network turned up
+ *    (packed-site.example ships the signed URL obfuscated with the Dean Edwards packer inside
+ *    the player iframe; its JWPlayer setup races its own jwplayer.js load and
+ *    sometimes never starts, so nothing hits the network — but a single unrelated
+ *    network hit elsewhere on the page must not suppress this scan).
  *
  * Callers are expected to run the results through filter.ts — raw candidates include
  * player placeholders (e.g. Plyr's blank.mp4 baked into its own JS bundle).
@@ -106,12 +111,15 @@ export async function extractMediaCandidates(
     });
 
     // Some sites only start the player (and thus expose the stream) on user gesture.
-    await page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: timeoutMs }).catch(() => {});
+    let navigationError: Error | null = null;
+    await page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: timeoutMs }).catch((err) => {
+      navigationError = err instanceof Error ? err : new Error(String(err));
+    });
 
     // These automated pokes exist for the unattended flow (self-solving PoW-gated
-    // players). In interactive mode a real user is driving the page — poking blindly
-    // clicks into whatever frame sits at those coordinates, including a captcha
-    // challenge iframe mid-solve.
+    // players). In manual mode a real user is driving the page — poking blindly
+    // clicks into whatever frame sits at those coordinates, including a mid-solve
+    // verification challenge.
     if (headless) {
       try {
         await page.mouse.click(200, 200);
@@ -128,13 +136,24 @@ export async function extractMediaCandidates(
         )
       : [];
 
+    // A hard navigation failure (DNS down, redirect loop, dead host) means nothing is
+    // ever going to show up on the network — stop waiting out the rest of the
+    // collection window instead of burning the full timeout before reporting nothing.
+    if (navigationError) collection.finishNow();
+
     try {
       let candidates = await collection.done;
-
       if (signal?.aborted) throw makeAbortError();
-      if (candidates.length === 0) {
-        candidates = await extractFromFrames(page, pageUrl);
+
+      if (candidates.length === 0 && navigationError) {
+        // Playwright's own error carries a multi-line, ANSI-colored "Call log" — only
+        // the first line is a human-readable reason (e.g. "net::ERR_NAME_NOT_RESOLVED").
+        const reason = (navigationError as Error).message.split("\n")[0].replace(/^page\.goto:\s*/, "");
+        throw new Error(`No se pudo cargar la página (${reason}). Comprueba la URL o tu conexión.`);
       }
+
+      const frameCandidates = await extractFromFrames(page, pageUrl).catch(() => []);
+      candidates = mergeCandidates(candidates, frameCandidates);
       if (signal?.aborted) throw makeAbortError();
       return candidates;
     } finally {
@@ -155,12 +174,23 @@ function makeAbortError(): Error {
   return err;
 }
 
+function mergeCandidates(a: MediaCandidate[], b: MediaCandidate[]): MediaCandidate[] {
+  const seen = new Set(a.map((c) => c.mediaUrl));
+  const merged = [...a];
+  for (const c of b) {
+    if (seen.has(c.mediaUrl)) continue;
+    seen.add(c.mediaUrl);
+    merged.push(c);
+  }
+  return merged;
+}
+
 function collectNetworkCandidates(
   page: Page,
   pageUrl: string,
   timeoutMs: number,
   opts: { signal?: AbortSignal; graceMs?: number } = {}
-): { done: Promise<MediaCandidate[]>; hasNetworkFind: () => boolean } {
+): { done: Promise<MediaCandidate[]>; hasNetworkFind: () => boolean; finishNow: () => void } {
   const { signal, graceMs = FIRST_FOUND_GRACE_MS } = opts;
   const start = Date.now();
   const seen = new Set<string>();
@@ -233,7 +263,7 @@ function collectNetworkCandidates(
     });
   });
 
-  return { done, hasNetworkFind: () => networkFound };
+  return { done, hasNetworkFind: () => networkFound, finishNow: finish };
 }
 
 /**
@@ -243,6 +273,7 @@ function collectNetworkCandidates(
  */
 async function pokePlayControls(page: Page): Promise<void> {
   for (const frame of page.frames()) {
+    if (isUnsafeFrame(frame)) continue;
     const controls = frame.locator(PLAY_CONTROL_SELECTOR);
     const count = Math.min(await controls.count().catch(() => 0), 3);
     for (let i = 0; i < count; i++) {
@@ -252,6 +283,14 @@ async function pokePlayControls(page: Page): Promise<void> {
         // Not clickable / frame gone — try the next one.
       }
     }
+  }
+}
+
+function isUnsafeFrame(frame: Frame): boolean {
+  try {
+    return UNSAFE_FRAME_HOST_RE.test(new URL(frame.url()).hostname);
+  } catch {
+    return false;
   }
 }
 

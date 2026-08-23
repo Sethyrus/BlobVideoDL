@@ -21,6 +21,8 @@ export interface Job {
   filePath?: string;
   /** Set instead of filePath when the job wrote directly to a user-chosen directory (see route.ts). */
   savedPath?: string;
+  /** Human-readable filename for a plain-browser download's Save-As dialog (see src/lib/filename.ts). */
+  fileName?: string;
   error?: string;
   createdAt: number;
   /** Only set on analyze jobs once they reach `done` (see api/analyze/route.ts). */
@@ -51,7 +53,9 @@ export function createJob(id: string): Job {
   const job: Job = {
     id,
     status: "opening",
-    message: "Abriendo el navegador…",
+    // Generic placeholder — both analyze and download jobs overwrite this with a
+    // specific message within their first tick; a download job never opens a browser.
+    message: "Preparando…",
     percent: null,
     createdAt: Date.now(),
   };
