@@ -41,6 +41,7 @@
     "asar": false,
     "files": [
       ".next/**",
+      "!.next/cache/**",
       "node_modules/**",
       "electron/**",
       "package.json"
@@ -52,7 +53,11 @@
       }
     ],
     "win": {
-      "target": ["nsis", "portable"]
+      "target": ["nsis"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
     }
   }
 }
