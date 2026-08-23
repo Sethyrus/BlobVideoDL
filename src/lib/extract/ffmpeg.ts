@@ -62,6 +62,37 @@ export interface DownloadProgress {
 const STDERR_TAIL_LIMIT = 4000;
 
 /**
+ * ffmpeg's stderr on failure is its full build banner plus config flags plus the
+ * actual error, in one wall of text — not something to show a user directly. This
+ * picks out the handful of failure shapes worth a specific message and always keeps
+ * the raw tail available as `.detail` for anyone who wants to see it.
+ */
+function classifyFfmpegFailure(stderrTail: string): { summary: string; detail: string } {
+  if (
+    /Connection to tcp:\/\/.*failed/i.test(stderrTail) ||
+    /Connection timed out/i.test(stderrTail) ||
+    /Could not resolve host/i.test(stderrTail) ||
+    /Network is unreachable/i.test(stderrTail) ||
+    /No route to host/i.test(stderrTail) ||
+    /Error number -\d+ occurred/i.test(stderrTail)
+  ) {
+    return {
+      summary:
+        "No se ha podido conectar con el servidor del vídeo. Puede estar caído o inaccesible ahora mismo — prueba a analizar el enlace de nuevo más tarde.",
+      detail: stderrTail,
+    };
+  }
+  if (/Server returned (4\d\d|5\d\d)/i.test(stderrTail) || /HTTP error (4\d\d|5\d\d)/i.test(stderrTail)) {
+    return {
+      summary:
+        "El servidor rechazó la descarga (puede que el enlace haya caducado). Vuelve a analizar la página para obtener uno nuevo.",
+      detail: stderrTail,
+    };
+  }
+  return { summary: "ffmpeg no pudo completar la descarga.", detail: stderrTail };
+}
+
+/**
  * Downloads and remuxes a media URL (HLS master/variant playlist or a direct mp4)
  * into a single .mp4 file, forwarding the headers the browser used to obtain it —
  * some CDNs bind their access tokens to the User-Agent/Referer that requested them.
@@ -155,7 +186,8 @@ export function downloadToMp4(
       } else if (code === 0) {
         resolve();
       } else {
-        reject(new Error(`ffmpeg terminó con código ${code}:\n${stderrTail}`));
+        const { summary, detail } = classifyFfmpegFailure(stderrTail);
+        reject(Object.assign(new Error(summary), { detail }));
       }
     });
   });

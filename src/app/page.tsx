@@ -29,13 +29,14 @@ type Phase =
   | { kind: "analyzing"; message: string; percent: number | null; jobId: string; interactive: boolean }
   | { kind: "results"; candidates: MediaCandidate[]; discarded: number }
   | { kind: "downloading"; message: string; percent: number | null; jobId: string }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; detail?: string; context: "analyze" | "download" };
 
 interface StreamEvent {
   status: string;
   message: string;
   percent: number | null;
   error?: string;
+  errorDetail?: string;
   savedPath?: string;
   fileName?: string;
   candidates?: MediaCandidate[];
@@ -62,6 +63,11 @@ function formatDuration(seconds: number | null): string | null {
   return m > 0 ? `${m}:${String(s).padStart(2, "0")} min` : `${s} s`;
 }
 
+function errorDetailOf(err: unknown): string | undefined {
+  const detail = err instanceof Error ? (err as Error & { detail?: unknown }).detail : undefined;
+  return typeof detail === "string" ? detail : undefined;
+}
+
 async function triggerBrowserDownload(jobId: string, filename: string) {
   const res = await fetch(`/api/download/${jobId}/file`);
   if (!res.ok) {
@@ -80,7 +86,7 @@ async function triggerBrowserDownload(jobId: string, filename: string) {
 export default function Home() {
   const [url, setUrl] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ message: string; tone: "neutral" | "success" } | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [outputDir, setOutputDir] = useState<string | null>(null);
   const [isElectron, setIsElectron] = useState(false);
@@ -125,7 +131,7 @@ export default function Home() {
 
         if (data.status === "error") {
           source.close();
-          reject(new Error(data.error || data.message));
+          reject(Object.assign(new Error(data.error || data.message), { detail: data.errorDetail }));
           return;
         }
 
@@ -187,7 +193,12 @@ export default function Home() {
 
       setPhase({ kind: "results", candidates, discarded });
     } catch (err) {
-      setPhase({ kind: "error", message: err instanceof Error ? err.message : String(err) });
+      setPhase({
+        kind: "error",
+        message: err instanceof Error ? err.message : String(err),
+        detail: errorDetailOf(err),
+        context: "analyze",
+      });
     } finally {
       setActiveJobId(null);
     }
@@ -227,13 +238,13 @@ export default function Home() {
 
       if (finalStatus === "cancelled") {
         setPhase({ kind: "idle" });
-        setNotice("Descarga cancelada.");
+        setNotice({ message: "Descarga cancelada.", tone: "neutral" });
         return;
       }
 
       setPhase({ kind: "idle" });
       if (savedPath) {
-        setNotice(`Guardado en: ${savedPath}`);
+        setNotice({ message: `Guardado en: ${savedPath}`, tone: "success" });
       } else {
         setPhase({ kind: "downloading", message: "Guardando en el navegador…", percent: 100, jobId });
         await triggerBrowserDownload(jobId, fileName || "video.mp4");
@@ -241,8 +252,12 @@ export default function Home() {
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setPhase(message.includes("cancelada") ? { kind: "idle" } : { kind: "error", message });
-      if (message.includes("cancelada")) setNotice("Descarga cancelada.");
+      setPhase(
+        message.includes("cancelada")
+          ? { kind: "idle" }
+          : { kind: "error", message, detail: errorDetailOf(err), context: "download" }
+      );
+      if (message.includes("cancelada")) setNotice({ message: "Descarga cancelada.", tone: "neutral" });
     } finally {
       setActiveJobId(null);
     }
@@ -375,13 +390,21 @@ export default function Home() {
       {phase.kind === "error" && (
         <>
           <p className="status error">{phase.message}</p>
-          <p className="status">
-            Si el sitio necesita verificación previa o un clic para reproducir, activa
-            &quot;Modo manual&quot; arriba y vuelve a analizar.
-          </p>
+          {phase.detail && (
+            <details className="error-detail">
+              <summary>Ver detalles</summary>
+              <pre>{phase.detail}</pre>
+            </details>
+          )}
+          {phase.context === "analyze" && (
+            <p className="status">
+              Si el sitio necesita resolver un captcha o algún proceso específico para reproducir, activa
+              el &quot;Modo manual&quot; e inicia el vídeo manualmente para detectarlo.
+            </p>
+          )}
         </>
       )}
-      {notice && <p className="status">{notice}</p>}
+      {notice && <p className={`status ${notice.tone === "success" ? "success" : ""}`}>{notice.message}</p>}
     </main>
   );
 }

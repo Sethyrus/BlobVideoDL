@@ -39,10 +39,12 @@
       "output": "release"
     },
     "asar": false,
+    "compression": "maximum",
     "files": [
       ".next/**",
       "!.next/cache/**",
       "node_modules/**",
+      "!node_modules/@next/swc-*/**",
       "electron/**",
       "package.json"
     ],

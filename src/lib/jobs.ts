@@ -24,6 +24,8 @@ export interface Job {
   /** Human-readable filename for a plain-browser download's Save-As dialog (see src/lib/filename.ts). */
   fileName?: string;
   error?: string;
+  /** Full technical detail behind `error` (e.g. ffmpeg's raw stderr) — shown collapsed in the UI. */
+  errorDetail?: string;
   createdAt: number;
   /** Only set on analyze jobs once they reach `done` (see api/analyze/route.ts). */
   candidates?: JobCandidate[];

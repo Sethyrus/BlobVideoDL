@@ -48,6 +48,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ jobId: s
           message: job.message,
           percent: job.percent,
           error: job.error,
+          errorDetail: job.errorDetail,
           savedPath: job.savedPath,
           fileName: job.fileName,
           candidates: job.candidates,

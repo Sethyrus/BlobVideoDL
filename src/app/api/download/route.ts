@@ -107,10 +107,13 @@ async function runJob(
     if (isAbort) {
       updateJob(jobId, { status: "cancelled", message: "Cancelado.", percent: null });
     } else {
+      const rawDetail = err instanceof Error ? (err as Error & { detail?: unknown }).detail : undefined;
+      const detail = typeof rawDetail === "string" ? rawDetail : undefined;
       updateJob(jobId, {
         status: "error",
         message: "Error.",
         error: err instanceof Error ? err.message : String(err),
+        errorDetail: detail,
       });
     }
     // A cancelled/failed job never reaches the success path above — without this it
