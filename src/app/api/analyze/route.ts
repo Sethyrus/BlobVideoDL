@@ -42,7 +42,7 @@ async function runAnalyzeJob(jobId: string, pageUrl: string) {
   try {
     updateJob(jobId, {
       status: "opening",
-      message: "Escaneando la web y buscando el vídeo…",
+      message: "Escaneando la web y buscando medios…",
       percent: null,
     });
 
