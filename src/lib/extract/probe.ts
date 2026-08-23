@@ -27,7 +27,7 @@ export async function probeMedia(
     "-show_format",
     "-show_streams",
     "-headers", buildHeaderLines(headers),
-    ...networkInputFlags(),
+    ...networkInputFlags(mediaUrl),
     mediaUrl,
   ];
 
@@ -69,7 +69,7 @@ export async function makeThumbnail(
   const args = [
     "-v", "quiet",
     "-headers", buildHeaderLines(headers),
-    ...networkInputFlags(),
+    ...networkInputFlags(mediaUrl),
     "-ss", String(THUMBNAIL_SEEK_SECONDS),
     "-i", mediaUrl,
     "-frames:v", "1",

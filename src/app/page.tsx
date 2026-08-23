@@ -6,7 +6,7 @@ interface MediaCandidate {
   id: string;
   mediaUrl: string;
   headers: Record<string, string>;
-  kind: "hls" | "mp4";
+  kind: "hls" | "mp4" | "dash";
   bytes: number | null;
   width: number | null;
   height: number | null;
@@ -77,6 +77,7 @@ export default function Home() {
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [outputDir, setOutputDir] = useState<string | null>(null);
   const [isElectron, setIsElectron] = useState(false);
+  const [manualCaptcha, setManualCaptcha] = useState(false);
 
   useEffect(() => {
     if (!window.electronAPI) return;
@@ -127,10 +128,7 @@ export default function Home() {
     });
   }
 
-  async function handleAnalyze(e: React.FormEvent) {
-    e.preventDefault();
-    if (!url.trim()) return;
-
+  async function runAnalyze(pageUrl: string, interactive: boolean) {
     setNotice(null);
     setActiveJobId(null);
 
@@ -138,7 +136,7 @@ export default function Home() {
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ url: pageUrl, interactive }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -170,6 +168,17 @@ export default function Home() {
     } finally {
       setActiveJobId(null);
     }
+  }
+
+  async function handleAnalyze(e: React.FormEvent) {
+    e.preventDefault();
+    if (!url.trim()) return;
+    await runAnalyze(url, manualCaptcha);
+  }
+
+  async function handleRetryInteractive() {
+    if (!url.trim()) return;
+    await runAnalyze(url, true);
   }
 
   async function handleDownload(candidate: MediaCandidate) {
@@ -253,6 +262,17 @@ export default function Home() {
           Analizar
         </button>
       </form>
+      <div className="option-row">
+        <label>
+          <input
+            type="checkbox"
+            checked={manualCaptcha}
+            onChange={(e) => setManualCaptcha(e.target.checked)}
+            disabled={busy}
+          />
+          {" "}Modo manual - abre una ventana visible para mayor compatibilidad, resolver capchas, etc. La descarga comenzará cuando se inicie la reproducción del vídeo.
+        </label>
+      </div>
       {isElectron && (
         <div className="folder-row">
           <button type="button" className="secondary" onClick={handleChooseDirectory} disabled={busy}>
@@ -329,7 +349,14 @@ export default function Home() {
         </>
       )}
 
-      {phase.kind === "error" && <p className="status error">{phase.message}</p>}
+      {phase.kind === "error" && (
+        <>
+          <p className="status error">{phase.message}</p>
+          <button type="button" className="secondary" onClick={handleRetryInteractive}>
+            Reintentar con ventana visible
+          </button>
+        </>
+      )}
       {notice && <p className="status">{notice}</p>}
     </main>
   );

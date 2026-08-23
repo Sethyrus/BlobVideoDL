@@ -5,7 +5,7 @@ export interface JobCandidate {
   id: string;
   mediaUrl: string;
   headers: Record<string, string>;
-  kind: "hls" | "mp4";
+  kind: "hls" | "mp4" | "dash";
   bytes: number | null;
   width: number | null;
   height: number | null;

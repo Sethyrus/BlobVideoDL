@@ -17,7 +17,7 @@ export interface AnalyzedCandidate {
   id: string;
   mediaUrl: string;
   headers: Record<string, string>;
-  kind: "hls" | "mp4";
+  kind: "hls" | "mp4" | "dash";
   source: MediaCandidate["source"];
   /** Total size in bytes when the server reports it; null otherwise. */
   bytes: number | null;
@@ -62,6 +62,13 @@ export async function filterAndExpand(
           return;
         }
         expanded.push(toAnalyzed(candidate, bytes));
+        return;
+      }
+
+      if (candidate.kind === "dash") {
+        // A DASH manifest (.mpd) isn't a downloadable file itself — nothing to
+        // size-check or parse as an HLS playlist. ffmpeg resolves it at download time.
+        expanded.push(toAnalyzed(candidate, null));
         return;
       }
 

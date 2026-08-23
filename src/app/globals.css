@@ -79,6 +79,19 @@ button.secondary {
   margin-top: 0.75rem;
 }
 
+.option-row {
+  margin-top: 0.75rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.option-row label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+
 .folder-path {
   color: var(--muted);
   font-size: 0.9rem;

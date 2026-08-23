@@ -38,16 +38,19 @@ export function buildHeaderLines(headers: Record<string, string>): string {
 
 /**
  * Input-side flags shared by every ffmpeg/ffprobe invocation that opens a remote
- * media URL. Some CDNs serve HLS segments disguised with unknown extensions
- * (e.g. TikTok's `.image`) which the HLS demuxer rejects by default; the protocol
- * whitelist keeps AES-128 key fetches working if a stream ever needs them.
+ * media URL. The protocol whitelist keeps AES-128 key fetches working if a stream
+ * ever needs them. `-allowed_extensions`/`-extension_picky` are HLS-demuxer-private
+ * options (some CDNs serve HLS segments disguised with unknown extensions, e.g.
+ * TikTok's `.image`, which the HLS demuxer rejects by default) — passing them for a
+ * non-HLS input (e.g. a DASH `.mpd`) makes ffmpeg abort with "Option not found"
+ * since the demuxer it actually opens has no such option.
  */
-export function networkInputFlags(): string[] {
-  return [
-    "-allowed_extensions", "ALL",
-    "-extension_picky", "0",
-    "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
-  ];
+export function networkInputFlags(mediaUrl: string): string[] {
+  const flags = ["-protocol_whitelist", "file,http,https,tcp,tls,crypto"];
+  if (/\.m3u8(\?|$)/i.test(mediaUrl)) {
+    flags.push("-allowed_extensions", "ALL", "-extension_picky", "0");
+  }
+  return flags;
 }
 
 export interface DownloadProgress {
@@ -77,7 +80,7 @@ export function downloadToMp4(
   const isHls = /\.m3u8(\?|$)/i.test(mediaUrl);
   const signal = opts.signal;
 
-  const args = ["-headers", buildHeaderLines(headers), ...networkInputFlags(), "-i", mediaUrl, "-c", "copy"];
+  const args = ["-headers", buildHeaderLines(headers), ...networkInputFlags(mediaUrl), "-i", mediaUrl, "-c", "copy"];
   if (isHls) args.push("-bsf:a", "aac_adtstoasc");
   args.push("-movflags", "+faststart", "-progress", "pipe:1", "-nostats", "-y", outPath);
 

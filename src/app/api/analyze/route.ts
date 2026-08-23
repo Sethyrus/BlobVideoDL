@@ -14,9 +14,15 @@ export const maxDuration = 600;
 // frame grab both hit the remote CDN, so keep this polite.
 const ENRICH_CONCURRENCY = 3;
 
+// Sites gated behind a human-solved captcha/verification never expose media on a
+// headless pass. Interactive mode opens a real visible browser window so the user
+// can solve it by hand, so it needs far more time than the default headless run.
+const INTERACTIVE_TIMEOUT_MS = 5 * 60 * 1000;
+
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
   const pageUrl = typeof body?.url === "string" ? body.url.trim() : "";
+  const interactive = body?.interactive === true;
 
   if (!pageUrl) {
     return Response.json({ error: 'Falta el campo "url".' }, { status: 400 });
@@ -29,12 +35,12 @@ export async function POST(req: NextRequest) {
 
   const jobId = crypto.randomUUID();
   createJob(jobId);
-  runAnalyzeJob(jobId, pageUrl);
+  runAnalyzeJob(jobId, pageUrl, interactive);
 
   return Response.json({ jobId }, { status: 202 });
 }
 
-async function runAnalyzeJob(jobId: string, pageUrl: string) {
+async function runAnalyzeJob(jobId: string, pageUrl: string, interactive: boolean) {
   const controller = new AbortController();
   registerAbortController(jobId, controller);
   const signal = controller.signal;
@@ -42,11 +48,22 @@ async function runAnalyzeJob(jobId: string, pageUrl: string) {
   try {
     updateJob(jobId, {
       status: "opening",
-      message: "Escaneando la web y buscando medios…",
+      message: interactive
+        ? "Se abrió una ventana del navegador. Resuelve la verificación en ella y espera a que el vídeo empiece a reproducirse; la ventana se cerrará sola. Puedes pulsar Cancelar en cualquier momento."
+        : "Escaneando la web y buscando medios…",
       percent: null,
     });
 
-    const raw = await extractMediaCandidates(pageUrl, { signal });
+    const raw = await extractMediaCandidates(
+      pageUrl,
+      interactive ? { signal, headless: false, timeoutMs: INTERACTIVE_TIMEOUT_MS } : { signal }
+    );
+    if (interactive) {
+      console.log(
+        `[analyze:interactive] ${raw.length} candidatos crudos:`,
+        raw.map((c) => `${c.kind} ${c.source} ${c.mediaUrl}`)
+      );
+    }
     if (raw.length === 0) {
       throw new Error(
         `No se encontró ninguna URL .m3u8/.mp4 en ${pageUrl}. El sitio puede necesitar un extractor específico, estar caído, o el vídeo estar protegido con DRM.`
@@ -60,6 +77,9 @@ async function runAnalyzeJob(jobId: string, pageUrl: string) {
     });
 
     const { kept, discarded } = await filterAndExpand(raw, { signal });
+    if (interactive) {
+      console.log(`[analyze:interactive] tras filtrar: ${kept.length} válidos, ${discarded} descartados`);
+    }
     if (kept.length === 0) {
       throw new Error(
         discarded > 0

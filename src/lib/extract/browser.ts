@@ -3,14 +3,15 @@ import { chromium, type Page, type Response } from "playwright";
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
 
-const MEDIA_URL_RE = /\.(m3u8|mp4)(\?|$)/i;
+// .mpd is a MPEG-DASH manifest — the DASH equivalent of an HLS master playlist.
+const MEDIA_URL_RE = /\.(m3u8|mp4|mpd)(\?|$)/i;
 // Global so one body can yield several distinct candidates (master playlists, ad-free
 // site configs listing multiple renditions, ...).
 // Global + greedy: bodies often embed media URLs mid-path (the site signs its
 // streams as .../video.mp4/video.m3u8?md5=...), and a lazy match would truncate
 // them at the first extension. Greedy is safe because every legal separator
 // (quote, whitespace, angle bracket) is already excluded from the character class.
-const MEDIA_URL_FULL_RE = /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?/gi;
+const MEDIA_URL_FULL_RE = /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4|mpd)(?:\?[^\s"'<>\\]*)?/gi;
 const PACKED_SCRIPT_RE =
   /eval\(function\(p,a,c,k,e,[dr]?\)\{.*?\}\('(.*?)',(\d+),(\d+),'(.*?)'\.split\('\|'\)/s;
 // Only inspect bodies we can reasonably scan as text (API JSON responses, HTML,
@@ -28,6 +29,11 @@ const MAX_URLS_PER_BODY = 10;
 // even had the chance to start.
 const FIRST_FOUND_GRACE_MS = 6000;
 const MIN_COLLECT_MS = 12000;
+// In interactive (headed) mode the first candidate after a solved captcha is often a
+// real pre-roll/mid-roll ad, not the target content — give it enough room to finish
+// playing before closing collection, instead of the short grace window meant for the
+// unattended flow.
+const INTERACTIVE_GRACE_MS = 60000;
 // Some players only start (and expose the stream) after a user gesture on a
 // play control inside an iframe — sometimes behind an automatic challenge the
 // client solves itself (proof-of-work). If no real media request has been seen
@@ -38,7 +44,7 @@ const PLAY_CONTROL_SELECTOR = "video, [class*='play' i], [role='button']";
 export interface MediaCandidate {
   mediaUrl: string;
   headers: Record<string, string>;
-  kind: "hls" | "mp4";
+  kind: "hls" | "mp4" | "dash";
   source: "network" | "body" | "page";
 }
 
@@ -62,14 +68,15 @@ export interface MediaCandidate {
  */
 export async function extractMediaCandidates(
   pageUrl: string,
-  opts: { timeoutMs?: number; signal?: AbortSignal } = {}
+  opts: { timeoutMs?: number; signal?: AbortSignal; headless?: boolean } = {}
 ): Promise<MediaCandidate[]> {
   const timeoutMs = opts.timeoutMs ?? 25000;
   const signal = opts.signal;
+  const headless = opts.headless ?? true;
 
   if (signal?.aborted) throw makeAbortError();
 
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless });
 
   const onAbort = () => {
     browser.close().catch(() => {});
@@ -77,7 +84,12 @@ export async function extractMediaCandidates(
   signal?.addEventListener("abort", onAbort);
 
   try {
-    const context = await browser.newContext({ userAgent: USER_AGENT });
+    // A fixed viewport would letterbox a real visible window; let it use the OS
+    // window's natural size instead so the user can comfortably solve a captcha.
+    const context = await browser.newContext({
+      userAgent: USER_AGENT,
+      ...(headless ? {} : { viewport: null }),
+    });
     const page = await context.newPage();
 
     context.on("page", (popup) => {
@@ -88,21 +100,33 @@ export async function extractMediaCandidates(
       Object.defineProperty(navigator, "webdriver", { get: () => undefined });
     });
 
-    const collection = collectNetworkCandidates(page, pageUrl, timeoutMs);
+    const collection = collectNetworkCandidates(page, pageUrl, timeoutMs, {
+      signal,
+      graceMs: headless ? undefined : INTERACTIVE_GRACE_MS,
+    });
 
     // Some sites only start the player (and thus expose the stream) on user gesture.
     await page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: timeoutMs }).catch(() => {});
-    try {
-      await page.mouse.click(200, 200);
-    } catch {
-      // some sites don't need/allow this; ignore
+
+    // These automated pokes exist for the unattended flow (self-solving PoW-gated
+    // players). In interactive mode a real user is driving the page — poking blindly
+    // clicks into whatever frame sits at those coordinates, including a captcha
+    // challenge iframe mid-solve.
+    if (headless) {
+      try {
+        await page.mouse.click(200, 200);
+      } catch {
+        // some sites don't need/allow this; ignore
+      }
     }
 
-    const pokeTimers = PLAYER_POKE_DELAYS_MS.map((delay) =>
-      setTimeout(() => {
-        if (!collection.hasNetworkFind()) void pokePlayControls(page);
-      }, delay)
-    );
+    const pokeTimers = headless
+      ? PLAYER_POKE_DELAYS_MS.map((delay) =>
+          setTimeout(() => {
+            if (!collection.hasNetworkFind()) void pokePlayControls(page);
+          }, delay)
+        )
+      : [];
 
     try {
       let candidates = await collection.done;
@@ -134,12 +158,17 @@ function makeAbortError(): Error {
 function collectNetworkCandidates(
   page: Page,
   pageUrl: string,
-  timeoutMs: number
+  timeoutMs: number,
+  opts: { signal?: AbortSignal; graceMs?: number } = {}
 ): { done: Promise<MediaCandidate[]>; hasNetworkFind: () => boolean } {
+  const { signal, graceMs = FIRST_FOUND_GRACE_MS } = opts;
   const start = Date.now();
   const seen = new Set<string>();
   const found: MediaCandidate[] = [];
   let networkFound = false;
+  // A manifest (hls/dash) candidate *is* the stream — once we have one, no need to
+  // keep waiting out the long interactive grace window meant for a pre-roll ad.
+  let manifestFound = false;
   let finished = false;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -148,6 +177,7 @@ function collectNetworkCandidates(
     finished = true;
     clearTimeout(timer);
     if (graceTimer) clearTimeout(graceTimer);
+    signal?.removeEventListener("abort", finish);
     resolvePromise(found);
   };
 
@@ -157,12 +187,16 @@ function collectNetworkCandidates(
   });
 
   const timer = setTimeout(finish, timeoutMs);
+  // Without this, cancelling only closes the browser — collection.done still
+  // hangs until timeoutMs, which is minutes long in interactive mode.
+  signal?.addEventListener("abort", finish);
 
   /** Resets the grace window on every genuinely new candidate, never closing
    *  before MIN_COLLECT_MS so early junk can't starve a slow player. */
   const scheduleGraceClose = () => {
     if (graceTimer) clearTimeout(graceTimer);
-    const remaining = Math.max(FIRST_FOUND_GRACE_MS, MIN_COLLECT_MS - (Date.now() - start));
+    const effectiveGrace = manifestFound ? FIRST_FOUND_GRACE_MS : graceMs;
+    const remaining = Math.max(effectiveGrace, MIN_COLLECT_MS - (Date.now() - start));
     graceTimer = setTimeout(finish, remaining);
   };
 
@@ -171,6 +205,7 @@ function collectNetworkCandidates(
     seen.add(candidate.mediaUrl);
     found.push(candidate);
     if (candidate.source === "network") networkFound = true;
+    if (candidate.kind === "hls" || candidate.kind === "dash") manifestFound = true;
     scheduleGraceClose();
   };
 
@@ -287,8 +322,10 @@ async function extractFromFrames(page: Page, pageUrl: string): Promise<MediaCand
   return candidates;
 }
 
-function kindOf(mediaUrl: string): "hls" | "mp4" {
-  return /\.m3u8(\?|$)/i.test(mediaUrl) ? "hls" : "mp4";
+function kindOf(mediaUrl: string): "hls" | "mp4" | "dash" {
+  if (/\.m3u8(\?|$)/i.test(mediaUrl)) return "hls";
+  if (/\.mpd(\?|$)/i.test(mediaUrl)) return "dash";
+  return "mp4";
 }
 
 function resultFor(mediaUrl: string, pageUrl: string): ExtractResult {
