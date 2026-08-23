@@ -3,4 +3,3 @@
 ## Tasks backlog
 
 - Descarga múltiple
-- Icono
