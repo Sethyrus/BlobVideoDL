@@ -147,6 +147,14 @@ if (!gotSingleInstanceLock) {
 
     ipcMain.handle("get-last-directory", () => readSettings().lastDirectory ?? null);
 
+    ipcMain.handle("get-max-concurrent-downloads", () => readSettings().maxConcurrentDownloads ?? null);
+
+    ipcMain.handle("set-max-concurrent-downloads", (_event, value) => {
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < 1) return;
+      writeSettings({ maxConcurrentDownloads: Math.floor(n) });
+    });
+
     if (app.isPackaged) {
       await startEmbeddedServer();
       createWindow(`http://localhost:${EMBEDDED_SERVER_PORT}`);
