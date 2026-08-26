@@ -82,6 +82,37 @@ function cancelAllServerJobs() {
   }
 }
 
+const TERMINAL_JOB_STATUSES = new Set(["done", "error", "cancelled"]);
+
+/** Download jobs (not analyze jobs) that haven't reached a terminal status yet. */
+function activeDownloadJobs() {
+  const jobs = globalThis.__blobdlJobs;
+  if (!jobs) return [];
+  return Array.from(jobs.values()).filter(
+    (job) => job.kind === "download" && !TERMINAL_JOB_STATUSES.has(job.status)
+  );
+}
+
+/**
+ * Cancelling a job only *requests* it stop — the actual cleanup (killing ffmpeg,
+ * deleting the partial file) finishes asynchronously afterwards. This polls until
+ * every job has actually settled, so quitting doesn't race that cleanup and leave a
+ * partial .mp4 behind. Capped so a stuck job can never make the app unclosable.
+ */
+function waitForJobsToSettle(timeoutMs) {
+  const start = Date.now();
+  return new Promise((resolve) => {
+    const check = () => {
+      if (activeDownloadJobs().length === 0 || Date.now() - start > timeoutMs) {
+        resolve();
+        return;
+      }
+      setTimeout(check, 150);
+    };
+    check();
+  });
+}
+
 function createWindow(url) {
   mainWindow = new BrowserWindow({
     width: 760,
@@ -97,6 +128,37 @@ function createWindow(url) {
     },
   });
   mainWindow.loadURL(url);
+
+  // Standard Electron "confirm before quit" recipe: prevent the window from actually
+  // closing, ask, and only close for real once the user confirms — this is the hook
+  // that fires for every real close path (the window's X, Alt+F4, Cmd+Q), since they
+  // all go through attempting to close this BrowserWindow.
+  let forceClose = false;
+  mainWindow.on("close", (event) => {
+    if (forceClose) return;
+    const active = activeDownloadJobs();
+    if (active.length === 0) return;
+
+    event.preventDefault();
+    dialog
+      .showMessageBox(mainWindow, {
+        type: "warning",
+        buttons: ["Cancelar", "Salir de todos modos"],
+        defaultId: 0,
+        cancelId: 0,
+        message:
+          active.length === 1
+            ? "Hay 1 descarga en curso. Si sales ahora se cancelará y se borrará el archivo parcial."
+            : `Hay ${active.length} descargas en curso. Si sales ahora se cancelarán y se borrarán los archivos parciales.`,
+      })
+      .then(async ({ response }) => {
+        if (response !== 1) return;
+        cancelAllServerJobs();
+        await waitForJobsToSettle(5000);
+        forceClose = true;
+        mainWindow.close();
+      });
+  });
 }
 
 // Runs the app's own Next.js server inside Electron's main process (custom-server
@@ -169,9 +231,5 @@ if (!gotSingleInstanceLock) {
 
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
-  });
-
-  app.on("before-quit", () => {
-    cancelAllServerJobs();
   });
 }
