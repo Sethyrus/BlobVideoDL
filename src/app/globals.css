@@ -20,6 +20,16 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
+.app-shell {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  min-height: 100vh;
+}
+
+.app-shell__content {
+  overflow-y: auto;
+}
+
 main {
   max-width: 640px;
   margin: 0 auto;
@@ -244,34 +254,6 @@ li.candidate:hover {
   color: var(--muted);
   font-size: 0.78rem;
   overflow-wrap: anywhere;
-}
-
-.settings-panel {
-  margin: 1rem 0 1.5rem;
-}
-
-.settings-panel summary {
-  color: var(--muted);
-  font-size: 0.9rem;
-  cursor: pointer;
-  user-select: none;
-}
-
-.settings-body {
-  margin-top: 0.75rem;
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.settings-body input[type="number"] {
-  width: 4rem;
-  padding: 0.5rem 0.6rem;
-  border-radius: 8px;
-  border: 1px solid #2a2e38;
-  background: var(--panel);
-  color: var(--text);
-  font-size: 1rem;
 }
 
 .download-progress {

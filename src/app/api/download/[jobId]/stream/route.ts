@@ -1,4 +1,4 @@
-import { getJob, cancelJob } from "@/lib/jobs";
+import { getJob, cancelJob, addWatcher, removeWatcher } from "@/lib/jobs";
 
 const TERMINAL_STATUSES = new Set(["done", "error", "cancelled"]);
 
@@ -11,6 +11,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ jobId: s
   const { jobId } = await params;
   const encoder = new TextEncoder();
 
+  addWatcher(jobId);
+
   const stream = new ReadableStream({
     start(controller) {
       let closed = false;
@@ -18,11 +20,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ jobId: s
         if (closed) return;
         closed = true;
         clearInterval(interval);
-        // Reached when the client disconnects (tab closed, navigated away) before the
-        // job finished on its own — without this the browser/ffmpeg process behind it
-        // would keep running indefinitely with nobody left to see the result.
+        // Reached when a watcher disconnects (tab closed, navigated away) before the
+        // job finished on its own. Only cancel once the *last* watcher is gone — the
+        // same job can have several simultaneous watchers (e.g. the downloads screen
+        // reopened in another tab), and cancelling on the first one to leave would kill
+        // the job out from under the others still watching it.
         const job = getJob(jobId);
-        if (job && !TERMINAL_STATUSES.has(job.status)) {
+        const remainingWatchers = removeWatcher(jobId);
+        if (job && !TERMINAL_STATUSES.has(job.status) && remainingWatchers === 0) {
           cancelJob(jobId);
         }
         try {

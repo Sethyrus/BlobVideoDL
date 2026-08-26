@@ -145,14 +145,12 @@ if (!gotSingleInstanceLock) {
       return result.filePaths[0];
     });
 
-    ipcMain.handle("get-last-directory", () => readSettings().lastDirectory ?? null);
+    // Generic pair backed by the same settings.json, so a new setting never needs new
+    // IPC plumbing — just a new key from the renderer side (see src/lib/settings.ts).
+    ipcMain.handle("get-setting", (_event, key) => readSettings()[key] ?? null);
 
-    ipcMain.handle("get-max-concurrent-downloads", () => readSettings().maxConcurrentDownloads ?? null);
-
-    ipcMain.handle("set-max-concurrent-downloads", (_event, value) => {
-      const n = Number(value);
-      if (!Number.isFinite(n) || n < 1) return;
-      writeSettings({ maxConcurrentDownloads: Math.floor(n) });
+    ipcMain.handle("set-setting", (_event, key, value) => {
+      writeSettings({ [key]: value });
     });
 
     if (app.isPackaged) {

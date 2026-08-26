@@ -1,0 +1,20 @@
+.field {
+  margin-bottom: 1.5rem;
+}
+
+.label {
+  display: block;
+  margin-bottom: 0.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.field input[type="number"] {
+  width: 4rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 8px;
+  border: 1px solid #2a2e38;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 1rem;
+}

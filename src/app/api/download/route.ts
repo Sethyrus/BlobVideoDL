@@ -6,6 +6,7 @@ import path from "node:path";
 import { downloadToMp4 } from "@/lib/extract/ffmpeg";
 import { filenameFor } from "@/lib/filename";
 import { createJob, updateJob, registerAbortController, scheduleOrphanCleanup } from "@/lib/jobs";
+import type { JobCandidate } from "@/lib/jobs";
 
 export const runtime = "nodejs";
 export const maxDuration = 3600;
@@ -17,6 +18,11 @@ export async function POST(req: NextRequest) {
   // URLs to the User-Agent/Referer that requested them.
   const mediaUrl = typeof body?.url === "string" ? body.url.trim() : "";
   const outputDir = typeof body?.outputDir === "string" && body.outputDir.trim() ? body.outputDir.trim() : null;
+  // Display-only: lets a reloaded/second-tab downloads screen show a real card
+  // (thumbnail, resolution, source) instead of a bare progress bar (see /api/jobs).
+  const sourceUrl = typeof body?.sourceUrl === "string" && body.sourceUrl.trim() ? body.sourceUrl.trim() : undefined;
+  const candidate: JobCandidate | undefined =
+    body?.candidate && typeof body.candidate === "object" ? (body.candidate as JobCandidate) : undefined;
   const headers =
     body?.headers && typeof body.headers === "object" && !Array.isArray(body.headers)
       ? Object.fromEntries(
@@ -40,7 +46,8 @@ export async function POST(req: NextRequest) {
   }
 
   const jobId = crypto.randomUUID();
-  createJob(jobId);
+  createJob(jobId, "download");
+  updateJob(jobId, { sourceUrl, sourceCandidate: candidate });
   runJob(jobId, mediaUrl, headers, outputDir);
 
   return Response.json({ jobId }, { status: 202 });

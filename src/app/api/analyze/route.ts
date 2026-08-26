@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
   }
 
   const jobId = crypto.randomUUID();
-  createJob(jobId);
+  createJob(jobId, "analyze");
   runAnalyzeJob(jobId, pageUrl, interactive);
 
   return Response.json({ jobId }, { status: 202 });
