@@ -9,8 +9,17 @@
 // Picks the archive matching the host OS (process.platform), since this script is
 // meant to be run on the machine you're building/packaging for (e.g. run it on
 // Windows to produce the Windows ffmpeg.exe for the Electron build). BtbN only
-// publishes Windows and Linux builds — macOS isn't supported by this script yet.
-import { existsSync, mkdirSync, rmSync, readdirSync, renameSync, chmodSync } from "node:fs";
+// publishes Windows and Linux builds, and both are "gpl/full" builds (all demuxers,
+// including DASH's .mpd support). On macOS there's no equivalent trusted "latest"
+// build to pull from, so instead we copy the ffmpeg/ffprobe binaries from a local
+// Homebrew install of `ffmpeg-full` (`brew install ffmpeg-full`) — deliberately NOT
+// the plain `ffmpeg` formula, which is compiled without `--enable-libxml2` and so
+// has no `dash` demuxer at all (confirmed: it fails every .mpd candidate with
+// "Invalid data found when processing input", and "Unknown input format: 'dash'"
+// when the demuxer is forced explicitly). This only covers the dev environment
+// (`npm install` / `npm run dev`), not packaging: there's still no macOS target in
+// package.json's electron-builder config.
+import { existsSync, mkdirSync, rmSync, readdirSync, renameSync, copyFileSync, chmodSync } from "node:fs";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { execFileSync } from "node:child_process";
@@ -39,11 +48,59 @@ const TARGETS = {
   },
 };
 
+// macOS: no hay un origen tipo BtbN con builds arm64 de confianza, así que en vez de
+// descargar un archivo copiamos los binarios de una instalación local de Homebrew.
+// Tiene que ser `ffmpeg-full` (keg-only) y no el formula `ffmpeg` a secas: solo
+// `ffmpeg-full` pasa `--enable-libxml2` en su build, que es lo que registra el
+// demuxer DASH — sin él, cualquier candidato .mpd falla al abrirse.
+const DARWIN_BINS = ["ffmpeg", "ffprobe"];
+const DARWIN_BREW_FORMULA = "ffmpeg-full";
+
+async function setupDarwin(missing) {
+  let brewPrefix;
+  try {
+    brewPrefix = execFileSync("brew", ["--prefix", DARWIN_BREW_FORMULA], { encoding: "utf8" }).trim();
+  } catch {
+    throw new Error(
+      `No se encontró ${DARWIN_BREW_FORMULA} vía Homebrew. Instálalo con \`brew install ${DARWIN_BREW_FORMULA}\` ` +
+        `(instala también ffprobe) y vuelve a ejecutar \`npm install\` o \`node scripts/setup-ffmpeg.mjs\`. ` +
+        `Alternativamente, coloca los binarios manualmente en ${VENDOR_DIR}.`
+    );
+  }
+
+  mkdirSync(VENDOR_DIR, { recursive: true });
+  for (const binName of missing) {
+    const sourceBin = path.join(brewPrefix, "bin", binName);
+    if (!existsSync(sourceBin)) {
+      // `brew --prefix <formula>` succeeds even if the formula was never installed (it just
+      // computes where it *would* live), so this is the actual "not installed" case in practice.
+      throw new Error(
+        `No se encontró ${binName} en ${sourceBin}. Instala ffmpeg con \`brew install ${DARWIN_BREW_FORMULA}\` ` +
+          `(instala también ffprobe) y vuelve a ejecutar \`npm install\` o \`node scripts/setup-ffmpeg.mjs\`.`
+      );
+    }
+    const binPath = path.join(VENDOR_DIR, binName);
+    copyFileSync(sourceBin, binPath);
+    chmodSync(binPath, 0o755);
+    console.log(`[setup-ffmpeg] listo: ${binPath}`);
+  }
+}
+
 async function main() {
+  if (process.platform === "darwin") {
+    const missing = DARWIN_BINS.filter((binName) => !existsSync(path.join(VENDOR_DIR, binName)));
+    if (missing.length === 0) {
+      console.log(`[setup-ffmpeg] ya presente en ${VENDOR_DIR}, nada que hacer.`);
+      return;
+    }
+    await setupDarwin(missing);
+    return;
+  }
+
   const target = TARGETS[process.platform];
   if (!target) {
     throw new Error(
-      `No hay build de ffmpeg configurado para process.platform="${process.platform}" (solo linux/win32 por ahora). ` +
+      `No hay build de ffmpeg configurado para process.platform="${process.platform}" (solo linux/win32/darwin por ahora). ` +
         `Añade una entrada en TARGETS o coloca los binarios manualmente en ${VENDOR_DIR}.`
     );
   }
