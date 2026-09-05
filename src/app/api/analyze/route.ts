@@ -24,6 +24,9 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
   const pageUrl = typeof body?.url === "string" ? body.url.trim() : "";
   const interactive = body?.interactive === true;
+  const executablePath = typeof body?.executablePath === "string" ? body.executablePath.trim() || undefined : undefined;
+  const incognito = body?.incognito === true;
+  const userAgent = typeof body?.userAgent === "string" ? body.userAgent.trim() || undefined : undefined;
 
   if (!pageUrl) {
     return Response.json({ error: 'Falta el campo "url".' }, { status: 400 });
@@ -40,12 +43,17 @@ export async function POST(req: NextRequest) {
 
   const jobId = crypto.randomUUID();
   createJob(jobId, "analyze");
-  runAnalyzeJob(jobId, pageUrl, interactive);
+  runAnalyzeJob(jobId, pageUrl, interactive, { executablePath, incognito, userAgent });
 
   return Response.json({ jobId }, { status: 202 });
 }
 
-async function runAnalyzeJob(jobId: string, pageUrl: string, interactive: boolean) {
+async function runAnalyzeJob(
+  jobId: string,
+  pageUrl: string,
+  interactive: boolean,
+  browserOpts: { executablePath?: string; incognito?: boolean; userAgent?: string }
+) {
   const controller = new AbortController();
   registerAbortController(jobId, controller);
   const signal = controller.signal;
@@ -61,7 +69,21 @@ async function runAnalyzeJob(jobId: string, pageUrl: string, interactive: boolea
 
     const raw = await extractMediaCandidates(
       pageUrl,
-      interactive ? { signal, headless: false, timeoutMs: INTERACTIVE_TIMEOUT_MS } : { signal }
+      interactive
+        ? {
+            signal,
+            headless: false,
+            timeoutMs: INTERACTIVE_TIMEOUT_MS,
+            executablePath: browserOpts.executablePath,
+            incognito: browserOpts.incognito,
+            userAgent: browserOpts.userAgent,
+          }
+        : {
+            signal,
+            executablePath: browserOpts.executablePath,
+            incognito: browserOpts.incognito,
+            userAgent: browserOpts.userAgent,
+          }
     );
     if (raw.length === 0) {
       throw new Error(

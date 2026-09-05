@@ -3,13 +3,19 @@ declare global {
     electronAPI?: {
       isElectron: true;
       chooseDirectory: () => Promise<string | null>;
+      chooseFile: (filters?: Array<{ name: string; extensions: string[] }>) => Promise<string | null>;
       getSetting: (key: string) => Promise<unknown>;
       setSetting: (key: string, value: unknown) => Promise<void>;
     };
   }
 }
 
-export type SettingsKey = "lastDirectory" | "maxConcurrentDownloads";
+export type SettingsKey =
+  | "lastDirectory"
+  | "maxConcurrentDownloads"
+  | "browserExecutablePath"
+  | "browserIncognito"
+  | "browserUserAgent";
 
 function storageKey(key: SettingsKey): string {
   return `blobdl.${key}`;

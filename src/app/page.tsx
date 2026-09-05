@@ -76,7 +76,16 @@ export default function Home() {
   const [analyzePhase, setAnalyzePhase] = useState<AnalyzePhase>({ kind: "idle" });
   const [manualMode, setManualMode] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
-  const { enqueueDownload, isCandidateActive, isElectron, outputDir, chooseOutputDir } = useDownloads();
+  const {
+    enqueueDownload,
+    isCandidateActive,
+    isElectron,
+    outputDir,
+    chooseOutputDir,
+    browserExecutablePath,
+    browserIncognito,
+    browserUserAgent,
+  } = useDownloads();
 
   // Manual mode can leave the window open for minutes while the user interacts with
   // it themselves — this gives the web UI a heartbeat so it doesn't look frozen.
@@ -97,7 +106,13 @@ export default function Home() {
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: pageUrl, interactive }),
+        body: JSON.stringify({
+          url: pageUrl,
+          interactive,
+          executablePath: browserExecutablePath || undefined,
+          incognito: browserIncognito,
+          userAgent: browserUserAgent || undefined,
+        }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));

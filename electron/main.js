@@ -207,6 +207,15 @@ if (!gotSingleInstanceLock) {
       return result.filePaths[0];
     });
 
+    ipcMain.handle("choose-file", async (_event, filters) => {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        properties: ["openFile"],
+        filters: filters || [{ name: "All Files", extensions: ["*"] }],
+      });
+      if (result.canceled || !result.filePaths[0]) return null;
+      return result.filePaths[0];
+    });
+
     // Generic pair backed by the same settings.json, so a new setting never needs new
     // IPC plumbing — just a new key from the renderer side (see src/lib/settings.ts).
     ipcMain.handle("get-setting", (_event, key) => readSettings()[key] ?? null);

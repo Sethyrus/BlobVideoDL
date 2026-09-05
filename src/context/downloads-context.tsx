@@ -130,6 +130,13 @@ interface DownloadsContextValue {
   isCandidateActive: (candidate: MediaCandidate) => boolean;
   cancelEntry: (entry: DownloadEntry) => Promise<void>;
   dismissEntry: (entry: DownloadEntry) => void;
+  browserExecutablePath: string;
+  setBrowserExecutablePath: (value: string) => void;
+  browserIncognito: boolean;
+  setBrowserIncognito: (value: boolean) => void;
+  browserUserAgent: string;
+  setBrowserUserAgent: (value: string) => void;
+  chooseBrowserExecutable: () => Promise<void>;
 }
 
 const DownloadsContext = createContext<DownloadsContextValue | null>(null);
@@ -139,6 +146,9 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   const [maxConcurrent, setMaxConcurrentState] = useState(DEFAULT_MAX_CONCURRENT_DOWNLOADS);
   const [outputDir, setOutputDir] = useState<string | null>(null);
   const [isElectron, setIsElectron] = useState(false);
+  const [browserExecutablePath, setBrowserExecutablePathState] = useState("");
+  const [browserIncognito, setBrowserIncognitoState] = useState(false);
+  const [browserUserAgent, setBrowserUserAgentState] = useState("");
   // Guards against re-promoting the same queued entry twice while its own async
   // startDownload() is still in flight but hasn't committed a status change yet.
   const promotionInFlight = useRef<Set<string>>(new Set());
@@ -154,6 +164,9 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     getSetting<number>("maxConcurrentDownloads", DEFAULT_MAX_CONCURRENT_DOWNLOADS).then((value) =>
       setMaxConcurrentState(clampMaxConcurrent(value))
     );
+    getSetting<string>("browserExecutablePath", "").then(setBrowserExecutablePathState);
+    getSetting<boolean>("browserIncognito", false).then(setBrowserIncognitoState);
+    getSetting<string>("browserUserAgent", "").then(setBrowserUserAgentState);
   }, []);
 
   // Reconstructs "downloads in progress" after a reload or in a second tab — the server
@@ -356,6 +369,29 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     setSetting("maxConcurrentDownloads", clamped);
   }
 
+  function setBrowserExecutablePath(value: string) {
+    setBrowserExecutablePathState(value);
+    setSetting("browserExecutablePath", value);
+  }
+
+  function setBrowserIncognito(value: boolean) {
+    setBrowserIncognitoState(value);
+    setSetting("browserIncognito", value);
+  }
+
+  function setBrowserUserAgent(value: string) {
+    setBrowserUserAgentState(value);
+    setSetting("browserUserAgent", value);
+  }
+
+  async function chooseBrowserExecutable() {
+    const file = await window.electronAPI?.chooseFile([
+      { name: "Executables", extensions: ["exe", "app"] },
+      { name: "All Files", extensions: ["*"] },
+    ]);
+    if (file) setBrowserExecutablePath(file);
+  }
+
   return (
     <DownloadsContext.Provider
       value={{
@@ -369,6 +405,13 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         isCandidateActive,
         cancelEntry,
         dismissEntry,
+        browserExecutablePath,
+        setBrowserExecutablePath,
+        browserIncognito,
+        setBrowserIncognito,
+        browserUserAgent,
+        setBrowserUserAgent,
+        chooseBrowserExecutable,
       }}
     >
       {children}

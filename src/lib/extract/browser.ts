@@ -73,15 +73,32 @@ export interface MediaCandidate {
  */
 export async function extractMediaCandidates(
   pageUrl: string,
-  opts: { timeoutMs?: number; signal?: AbortSignal; headless?: boolean } = {}
+  opts: {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    headless?: boolean;
+    executablePath?: string;
+    incognito?: boolean;
+    userAgent?: string;
+  } = {}
 ): Promise<MediaCandidate[]> {
   const timeoutMs = opts.timeoutMs ?? 25000;
   const signal = opts.signal;
   const headless = opts.headless ?? true;
+  const executablePath = opts.executablePath;
+  const incognito = opts.incognito ?? false;
+  const customUserAgent = opts.userAgent;
 
   if (signal?.aborted) throw makeAbortError();
 
-  const browser = await chromium.launch({ headless });
+  const launchArgs: string[] = [];
+  if (incognito) launchArgs.push("--incognito");
+
+  const browser = await chromium.launch({
+    headless,
+    ...(executablePath ? { executablePath } : {}),
+    ...(launchArgs.length > 0 ? { args: launchArgs } : {}),
+  });
 
   const onAbort = () => {
     browser.close().catch(() => {});
@@ -92,7 +109,7 @@ export async function extractMediaCandidates(
     // A fixed viewport would letterbox a real visible window; let it use the OS
     // window's natural size instead so the user can comfortably solve a captcha.
     const context = await browser.newContext({
-      userAgent: USER_AGENT,
+      userAgent: customUserAgent || USER_AGENT,
       ...(headless ? {} : { viewport: null }),
     });
     const page = await context.newPage();

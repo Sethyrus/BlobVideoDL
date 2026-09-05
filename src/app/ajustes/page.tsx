@@ -4,7 +4,20 @@ import { useDownloads } from "@/context/downloads-context";
 import { SettingsField } from "@/components/settings/SettingsField";
 
 export default function AjustesPage() {
-  const { maxConcurrent, setMaxConcurrent, isElectron, outputDir, chooseOutputDir } = useDownloads();
+  const {
+    maxConcurrent,
+    setMaxConcurrent,
+    isElectron,
+    outputDir,
+    chooseOutputDir,
+    browserExecutablePath,
+    setBrowserExecutablePath,
+    browserIncognito,
+    setBrowserIncognito,
+    browserUserAgent,
+    setBrowserUserAgent,
+    chooseBrowserExecutable,
+  } = useDownloads();
 
   return (
     <main>
@@ -30,6 +43,53 @@ export default function AjustesPage() {
           </div>
         </SettingsField>
       )}
+
+      <SettingsField label="Ejecutable del navegador (opcional)">
+        <div className="folder-row">
+          {isElectron ? (
+            <button type="button" className="secondary" onClick={chooseBrowserExecutable}>
+              Elegir ejecutable
+            </button>
+          ) : (
+            <input
+              type="text"
+              placeholder="Ej: C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"
+              value={browserExecutablePath}
+              onChange={(e) => setBrowserExecutablePath(e.target.value)}
+              style={{ flex: 1 }}
+            />
+          )}
+          {isElectron && (
+            <span className="folder-path">{browserExecutablePath || "Vacío — usa Chromium incluido."}</span>
+          )}
+        </div>
+        {isElectron && browserExecutablePath && (
+          <button type="button" className="secondary" onClick={() => setBrowserExecutablePath("")} style={{ marginTop: "0.5rem" }}>
+            Limpiar
+          </button>
+        )}
+      </SettingsField>
+
+      <SettingsField label="User-Agent personalizado (opcional)">
+        <input
+          type="text"
+          placeholder="Dejar vacío para usar el por defecto"
+          value={browserUserAgent}
+          onChange={(e) => setBrowserUserAgent(e.target.value)}
+          style={{ width: "100%" }}
+        />
+      </SettingsField>
+
+      <SettingsField label="Modo incógnito/privado">
+        <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", cursor: "pointer" }}>
+          <input
+            type="checkbox"
+            checked={browserIncognito}
+            onChange={(e) => setBrowserIncognito(e.target.checked)}
+          />
+          Abrir siempre en modo incógnito
+        </label>
+      </SettingsField>
     </main>
   );
 }
