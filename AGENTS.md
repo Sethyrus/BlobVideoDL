@@ -8,7 +8,7 @@ Guidance for coding agents (Claude Code, OpenCode, Antigravity…) working in th
 
 A personal-use Next.js app that downloads videos served via `blob:`/MediaSource URLs (hls.js, JWPlayer, etc. wrapping HLS) by pasting the page URL that plays them — not the `blob:` URL itself, which is meaningless outside the tab that created it.
 
-The core constraint driving the whole architecture: a `blob:` URL is a pointer into the memory of the specific browser tab/origin that created it. It cannot be fetched by a server, another tab, or any external process. The only way to get the underlying video is to run real code inside that page's own context and observe what it actually requests over the network. See `docs/SITES.md` for which target sites are confirmed working and why.
+The core constraint driving the whole architecture: a `blob:` URL is a pointer into the memory of the specific browser tab/origin that created it. It cannot be fetched by a server, another tab, or any external process. The only way to get the underlying video is to run real code inside that page's own context and observe what it actually requests over the network. See `docs/SITES.md` for the catalog of site behaviours this project handles and what resolves each (deliberately without real site names — see "Keeping docs in sync").
 
 ## Commands
 
@@ -31,9 +31,9 @@ Before calling any change done:
 
 1. `npx tsc --noEmit` must pass. `electron/*.js` isn't covered by it — for changes there, re-read the code carefully and run `npm run electron:dev`.
 2. For anything touching `src/app/**`, routes, or Next config, also run `npm run build`, which catches things the type check doesn't (server/client boundaries, route exports).
-3. Changes to extraction (`src/lib/extract/**`) or downloading can only really be verified at runtime: start `npm run dev` and follow the flow in `docs/SITES.md` ("Cómo comprobar un sitio nuevo…") against at least one confirmed-working site. If you can't do that in your environment, say so explicitly instead of claiming the change works.
+3. Changes to extraction (`src/lib/extract/**`) or downloading can only really be verified at runtime: start `npm run dev` and run `npm run test:fixtures` (a local fixture site in `scripts/fixtures/` with one page per behaviour — HLS/master/mp4/DASH, URL only in a JSON body, packed script, iframe, junk, and simulated CDN-node scenarios — compared against `scripts/fixtures/expected.json`; ~5 min, exit code 0 = all match; add `-- --engine cdp` to check the other engine and `-- --browser <path>` on a machine with no Chrome/Edge). For a change that targets a real site's behaviour, also follow the manual flow in `docs/SITES.md` against a site you have a URL for. If you can't run these in your environment, say so explicitly instead of claiming the change works.
 4. UI changes: check them in the browser (`npm run dev`), not just by type-checking.
-5. Keep changes scoped to the task, and update this file or `docs/SITES.md` when the architecture or a site's status changes.
+5. Keep changes scoped to the task, and update this file or `docs/SITES.md` when the architecture or a case's status changes.
 
 ## Architecture
 
@@ -95,4 +95,6 @@ This is a job-based flow, not a single synchronous request — a full run (headl
 
 ## Keeping docs in sync
 
-`docs/SITES.md` tracks which target sites are confirmed working, which are broken/untested, and why. Update it whenever you validate or break support for a site — it's the living state that changes fast; this file (AGENTS.md) should stay focused on architecture that doesn't.
+`docs/SITES.md` tracks which site *behaviours* are confirmed working, which are broken/untested, and what resolves each. Update it whenever you validate or break a case — it's the living state that changes fast; this file (AGENTS.md) should stay focused on architecture that doesn't. When a behaviour can be reproduced locally, add a page to `scripts/fixtures/server.mjs` and its expected result to `scripts/fixtures/expected.json`.
+
+**Never write real site names, domains or URLs into the repository** — not in docs, code comments, fixtures or commit messages. The project may become public; what a future maintainer needs is the behaviour and the code that handles it, not which website it was. Describe the pattern ("a CDN with numbered edge nodes", "a bot-detection script that blanks the page"), and keep concrete URLs outside the repo.

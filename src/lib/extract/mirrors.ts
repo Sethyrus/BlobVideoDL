@@ -6,10 +6,10 @@ import type { MediaCandidate } from "./sniff-core";
  *
  * The site's resolve API hands out whichever node it picked for the visitor, and a bad one
  * is a common reason downloads sit forever at "Preparando…" while its siblings serve the very
- * same path + token fine. Measured against example.net, one visitor was always given `node-1`:
+ * same path + token fine. Measured against a real site, one visitor was always given node 1:
  *   - HLS: TCP connect hung, or the node accepted and then stayed silent for 10-30 s
- *   - MP4: 8-10x lower throughput (~0.25x real time vs ~2.2x on `node-0`)
- * while the identical URL on `node-0` answered in 0.15 s.
+ *   - MP4: 8-10x lower throughput (~0.25x real time vs ~2.2x on node 0)
+ * while the identical URL on node 0 answered in 0.15 s.
  *
  * So every candidate on a numbered host races its siblings with a small range request, and the
  * assigned node is only replaced when it's clearly worse. Deliberately conservative — this

@@ -10,6 +10,7 @@
     "electron:dev": "concurrently -k \"next dev\" \"wait-on http://localhost:3000 && electron .\"",
     "electron:pack": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --dir -c.mac.identity=null",
     "dist:win": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --win",
+    "test:fixtures": "node scripts/fixtures/run.mjs",
     "postinstall": "cross-env PLAYWRIGHT_BROWSERS_PATH=0 playwright install chromium && node scripts/setup-ffmpeg.mjs",
     "generate-icons": "node scripts/generate-icons.mjs"
   },

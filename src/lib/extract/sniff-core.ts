@@ -11,7 +11,7 @@ export const USER_AGENT =
 export const MEDIA_URL_RE = /\.(m3u8|mp4|mpd)(\?|$)/i;
 // Global so one body can yield several distinct candidates (master playlists, ad-free
 // site configs listing multiple renditions, ...).
-// Global + greedy: bodies often embed media URLs mid-path (the site signs its
+// Global + greedy: bodies often embed media URLs mid-path (some sites sign their
 // streams as .../video.mp4/video.m3u8?md5=...), and a lazy match would truncate
 // them at the first extension. Greedy is safe because every legal separator
 // (quote, whitespace, angle bracket) is already excluded from the character class.

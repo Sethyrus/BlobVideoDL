@@ -24,7 +24,7 @@ import {
  * A second sniffing engine that drives the browser through the DevTools protocol by hand,
  * enabling **only the `Network` domain** (plus `Target`, to follow iframes and tabs).
  *
- * Why not just use Playwright? Some sites (example.net, via a third-party bot detector) detect Playwright's
+ * Why not just use Playwright? Some sites (via a third-party bot-detection script) detect Playwright's
  * footprint and blank the page a couple of seconds after load. Measured against the real
  * site with a normally-launched browser:
  *   - Network only            → page stays alive, resolve-API body readable

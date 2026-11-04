@@ -1,0 +1,15 @@
+{
+  "hls":        ["hls /v/hls/video.m3u8 320x240"],
+  "master":     ["hls /v/hls/video.m3u8 320x240", "hls /v/hls/video.m3u8?q=hi 320x240"],
+  "mp4":        ["mp4 /v/clip.mp4 640x360"],
+  "dash":       ["dash /v/dash/manifest.mpd 640x360"],
+  "jsonbody":   ["hls /v/hls/video.m3u8?token=abc 320x240"],
+  "packed":     ["hls /v/hls/video.m3u8?from=packed 320x240"],
+  "iframe":     ["hls /v/hls/video.m3u8 320x240"],
+  "junk":       { "error": "parecer publicidad o placeholders" },
+  "node-dead":       ["hls node-0 /n/dead/v/hls/video.m3u8 320x240"],
+  "node-bound":      ["hls node-1 /n/bound/v/hls/video.m3u8 -x-"],
+  "node-healthy":    ["hls node-1 /n/healthy/v/hls/video.m3u8 320x240"],
+  "node-slow":       ["hls node-0 /n/slow/v/hls/video.m3u8 320x240"],
+  "node-comparable": ["hls node-1 /n/comparable/v/hls/video.m3u8 320x240"]
+}
