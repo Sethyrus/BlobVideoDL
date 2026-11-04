@@ -1,0 +1,75 @@
+name: Build Windows
+
+# Every tag `vX.Y.Z` builds the Windows installer, smoke-tests the packaged app and
+# publishes it as a GitHub Release. Also runnable by hand (Actions → Run workflow) to get
+# the installer as a downloadable artifact without releasing anything.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # needed by the release step
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          pkg="v$(node -p "require('./package.json').version")"
+          if [ "$pkg" != "$GITHUB_REF_NAME" ]; then
+            echo "El tag $GITHUB_REF_NAME no coincide con package.json ($pkg)"; exit 1
+          fi
+
+      # postinstall also vendors ffmpeg (BtbN lgpl-shared) into vendor/ffmpeg.
+      - run: npm ci
+
+      - name: Check the bundled ffmpeg has what the app needs
+        shell: pwsh
+        run: |
+          $ffmpeg = "vendor/ffmpeg/ffmpeg.exe"
+          $checks = @{ "-demuxers" = @("dash","hls"); "-protocols" = @("https","tls","file"); "-encoders" = @("mjpeg","aac","mpeg2video"); "-bsfs" = @("aac_adtstoasc") }
+          $failed = $false
+          foreach ($flag in $checks.Keys) {
+            $out = & $ffmpeg -hide_banner $flag 2>&1 | Out-String
+            foreach ($name in $checks[$flag]) {
+              if ($out -match "(?m)(^|\s)$name(\s|$)") { Write-Host "OK   $flag $name" }
+              else { Write-Host "FALTA $flag $name"; $failed = $true }
+            }
+          }
+          if ($failed) { throw "El ffmpeg lgpl-shared no tiene todo lo necesario (valorar gpl-shared)" }
+
+      - name: Build the installer
+        run: npm run dist:win -- --publish never
+
+      - name: Package size
+        shell: pwsh
+        run: |
+          $unpacked = (Get-ChildItem release/win-unpacked -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
+          "win-unpacked: {0:N0} MB" -f $unpacked
+          Get-ChildItem release/*.exe | ForEach-Object { "{0}: {1:N0} MB" -f $_.Name, ($_.Length / 1MB) }
+
+      - name: Smoke test the packaged app (analyze + download with the runner's Chrome/Edge)
+        run: node scripts/smoke-packaged.mjs --app "release/win-unpacked/Blob Video DL.exe" --ffmpeg "release/win-unpacked/resources/ffmpeg/ffmpeg.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-windows
+          path: release/*.exe
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*.exe
+          generate_release_notes: true
