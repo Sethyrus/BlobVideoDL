@@ -1,279 +1,153 @@
+/*
+ * Design tokens + reset + base form controls. Everything component-specific lives in that
+ * component's CSS module and must use these tokens (never raw colors), so light/dark and any
+ * future retheme only touch this file.
+ */
 :root {
-  color-scheme: dark;
-  --bg: #111318;
-  --panel: #1a1d24;
-  --text: #e7e9ee;
-  --muted: #8b90a0;
-  --accent: #5b8cff;
-  --error: #ff6767;
-  --success: #5ed68c;
+  color-scheme: light dark;
+
+  --bg: #f6f6f7;
+  --surface: #ffffff;
+  --surface-sunken: #eeeef0;
+  --surface-hover: #f2f2f4;
+  --border: #dcdce1;
+  --border-strong: #c3c3cb;
+
+  --text: #1c1c1e;
+  --text-muted: #62626b;
+
+  --accent: #0b5fd1;
+  --accent-hover: #094fb0;
+  --accent-text: #ffffff;
+  --danger: #b8222f;
+  --success: #17743f;
+
+  --font: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-sm: 12px;
+  --text-base: 13.5px;
+  --text-lg: 15px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  --radius: 6px;
+  --radius-lg: 10px;
+  --control-height: 32px;
+  --shadow-dialog: 0 12px 40px rgb(0 0 0 / 0.22), 0 0 0 1px var(--border);
+  --backdrop: rgb(20 20 24 / 0.4);
 }
 
-* {
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1e20;
+    --surface: #28282b;
+    --surface-sunken: #1a1a1c;
+    --surface-hover: #313135;
+    --border: #3b3b41;
+    --border-strong: #52525a;
+
+    --text: #ececee;
+    --text-muted: #9c9ca6;
+
+    --accent: #4c9aff;
+    --accent-hover: #6aacff;
+    --accent-text: #06142b;
+    --danger: #ff7a85;
+    --success: #5bd08a;
+
+    --shadow-dialog: 0 12px 40px rgb(0 0 0 / 0.55), 0 0 0 1px var(--border);
+    --backdrop: rgb(0 0 0 / 0.55);
+  }
+}
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
 }
 
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font);
+  font-size: var(--text-base);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
 }
 
-.app-shell {
-  display: grid;
-  grid-template-columns: 200px 1fr;
-  min-height: 100vh;
+h1,
+h2,
+h3,
+p {
+  margin: 0;
 }
 
-.app-shell__content {
-  overflow-y: auto;
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
 }
 
-main {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 4rem 1.5rem;
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
-h1 {
-  font-size: 1.5rem;
-  margin-bottom: 0.25rem;
-}
+/* ---- Base form controls (shared look; layout is up to the component) ---- */
 
-p.subtitle {
-  color: var(--muted);
-  margin-top: 0;
-  margin-bottom: 2rem;
-}
-
-form {
-  display: flex;
-  gap: 0.5rem;
-}
-
-input[type="text"] {
-  flex: 1;
-  padding: 0.75rem 1rem;
-  border-radius: 8px;
-  border: 1px solid #2a2e38;
-  background: var(--panel);
+:where(input[type="text"], input[type="url"], select) {
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
   color: var(--text);
-  font-size: 1rem;
 }
 
-button {
-  padding: 0.75rem 1.25rem;
-  border-radius: 8px;
-  border: none;
-  background: var(--accent);
-  color: white;
-  font-size: 1rem;
-  cursor: pointer;
+input[type="text"]::placeholder,
+input[type="url"]::placeholder {
+  color: var(--text-muted);
 }
 
-button:disabled {
+input[type="text"]:focus-visible,
+input[type="url"]:focus-visible,
+select:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+input:disabled,
+select:disabled {
   opacity: 0.6;
-  cursor: default;
 }
 
-button:not(:disabled):hover {
-  filter: brightness(1.1);
+input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
-button.secondary {
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid #2a2e38;
-}
-
-button.secondary:not(:disabled):hover {
-  background: #20242d;
-  filter: none;
-}
-
-.folder-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin-top: 0.75rem;
-}
-
-.option-row {
-  margin-top: 0.75rem;
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.option-row label {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  cursor: pointer;
-}
-
-.folder-path {
-  color: var(--muted);
-  font-size: 0.9rem;
-  overflow-wrap: anywhere;
-}
-
-.status {
-  margin-top: 1.25rem;
-  color: var(--muted);
-}
-
-.status.error {
-  color: var(--error);
-}
-
-.status.success {
-  color: var(--success);
-}
-
-.error-detail {
-  margin-top: 0.6rem;
-}
-
-.error-detail summary {
-  color: var(--muted);
-  font-size: 0.85rem;
-  cursor: pointer;
-  user-select: none;
-}
-
-.error-detail pre {
-  margin-top: 0.5rem;
-  max-height: 220px;
-  overflow-y: auto;
-  padding: 0.75rem;
-  border-radius: 8px;
-  border: 1px solid #2a2e38;
-  background: var(--panel);
-  color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.78rem;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.progress {
-  margin-top: 1.25rem;
-}
-
-.progress button {
-  margin-top: 0.75rem;
-}
-
-.progress-bar {
-  height: 8px;
-  border-radius: 999px;
-  background: var(--panel);
-  overflow: hidden;
-}
-
-.progress-fill {
-  height: 100%;
-  background: var(--accent);
-  transition: width 0.3s ease;
-}
-
-.progress-fill.indeterminate {
-  width: 40%;
-  animation: indeterminate 1.2s ease-in-out infinite;
-}
-
-@keyframes indeterminate {
-  0% {
-    transform: translateX(-100%);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
   }
-  100% {
-    transform: translateX(250%);
-  }
-}
-
-ul.candidates {
-  list-style: none;
-  margin: 1rem 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-ul.candidates + button {
-  margin-top: 1rem;
-}
-
-li.candidate {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.6rem 0.75rem;
-  background: var(--panel);
-  border: 1px solid #2a2e38;
-  border-radius: 10px;
-  transition: border-color 0.15s ease;
-}
-
-li.candidate:hover {
-  border-color: #3a3f4c;
-}
-
-.thumb {
-  width: 96px;
-  height: 54px;
-  flex-shrink: 0;
-  border-radius: 6px;
-  object-fit: cover;
-  background: #232733;
-}
-
-.thumb.placeholder {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.candidate-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.candidate-info .meta {
-  font-size: 0.9rem;
-}
-
-.candidate-info .source {
-  color: var(--muted);
-  font-size: 0.78rem;
-  overflow-wrap: anywhere;
-}
-
-.download-progress {
-  margin-top: 0.35rem;
-}
-
-.download-progress .progress-bar {
-  height: 6px;
-}
-
-.download-note {
-  margin-top: 0.2rem;
-  font-size: 0.8rem;
-  color: var(--muted);
-}
-
-.download-note.error {
-  color: var(--error);
-}
-
-.download-note.success {
-  color: var(--success);
 }

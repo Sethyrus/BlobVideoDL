@@ -1,44 +1,12 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { getSetting, setSetting } from "@/lib/settings";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSettings } from "@/context/settings-context";
+import { isPersistable, loadHistory, saveHistory } from "@/lib/history";
+import { errorDetailOf, watchJob } from "@/lib/watch-job";
+import type { DownloadEntry, DownloadStatus, MediaCandidate } from "@/lib/types";
 
-export interface MediaCandidate {
-  id: string;
-  mediaUrl: string;
-  headers: Record<string, string>;
-  kind: "hls" | "mp4" | "dash";
-  bytes: number | null;
-  width: number | null;
-  height: number | null;
-  durationSeconds: number | null;
-  thumbnailDataUrl: string | null;
-}
-
-export type DownloadStatus = "queued" | "downloading" | "done" | "error" | "cancelled";
-
-export interface DownloadEntry {
-  id: string;
-  jobId: string | null;
-  candidate: MediaCandidate;
-  sourceUrl: string;
-  status: DownloadStatus;
-  message: string;
-  percent: number | null;
-  savedPath?: string;
-  fileName?: string;
-  errorDetail?: string;
-}
-
-interface StreamEvent {
-  status: string;
-  message: string;
-  percent: number | null;
-  error?: string;
-  errorDetail?: string;
-  savedPath?: string;
-  fileName?: string;
-}
+export type { DownloadEntry, DownloadStatus, MediaCandidate } from "@/lib/types";
 
 interface JobSummary {
   id: string;
@@ -55,17 +23,10 @@ interface JobSummary {
   candidate?: MediaCandidate;
 }
 
-const DEFAULT_MAX_CONCURRENT_DOWNLOADS = 3;
 const TERMINAL_STATUSES = new Set<DownloadStatus>(["done", "error", "cancelled"]);
 
-function clampMaxConcurrent(value: number): number {
-  if (!Number.isFinite(value)) return DEFAULT_MAX_CONCURRENT_DOWNLOADS;
-  return Math.max(1, Math.min(10, Math.floor(value)));
-}
-
-function errorDetailOf(err: unknown): string | undefined {
-  const detail = err instanceof Error ? (err as Error & { detail?: unknown }).detail : undefined;
-  return typeof detail === "string" ? detail : undefined;
+function isActive(entry: DownloadEntry): boolean {
+  return entry.status === "queued" || entry.status === "downloading";
 }
 
 async function triggerBrowserDownload(jobId: string, filename: string) {
@@ -83,72 +44,25 @@ async function triggerBrowserDownload(jobId: string, filename: string) {
   URL.revokeObjectURL(objectUrl);
 }
 
-/** Subscribes to a job's SSE stream and forwards every event to `onEvent`.
- *  Resolves with the job's final status ("done" or "cancelled"). */
-function watchJob(id: string, onEvent: (data: StreamEvent) => void): Promise<"done" | "cancelled"> {
-  return new Promise((resolve, reject) => {
-    const source = new EventSource(`/api/download/${id}/stream`);
-
-    source.onmessage = (event) => {
-      const data = JSON.parse(event.data) as StreamEvent;
-
-      if (data.status === "error") {
-        source.close();
-        reject(Object.assign(new Error(data.error || data.message), { detail: data.errorDetail }));
-        return;
-      }
-
-      onEvent(data);
-
-      if (data.status === "cancelled") {
-        source.close();
-        resolve("cancelled");
-        return;
-      }
-
-      if (data.status === "done") {
-        source.close();
-        resolve("done");
-      }
-    };
-
-    source.onerror = () => {
-      source.close();
-      reject(new Error("Se perdió la conexión con el servidor."));
-    };
-  });
-}
-
 interface DownloadsContextValue {
   downloads: DownloadEntry[];
-  maxConcurrent: number;
-  setMaxConcurrent: (value: number) => void;
-  outputDir: string | null;
-  isElectron: boolean;
-  chooseOutputDir: () => Promise<void>;
-  enqueueDownload: (candidate: MediaCandidate, sourceUrl: string) => void;
+  activeCount: number;
+  enqueueDownload: (candidate: MediaCandidate, sourceUrl: string, preferredName?: string) => void;
   isCandidateActive: (candidate: MediaCandidate) => boolean;
   cancelEntry: (entry: DownloadEntry) => Promise<void>;
+  /** Removes the entry from the list (never deletes the downloaded file). */
   dismissEntry: (entry: DownloadEntry) => void;
-  browserExecutablePath: string;
-  setBrowserExecutablePath: (value: string) => void;
-  browserIncognito: boolean;
-  setBrowserIncognito: (value: boolean) => void;
-  browserUserAgent: string;
-  setBrowserUserAgent: (value: string) => void;
-  chooseBrowserExecutable: () => Promise<void>;
+  retryEntry: (entry: DownloadEntry) => void;
+  /** Removes every finished/failed/cancelled entry. */
+  clearFinished: () => void;
 }
 
 const DownloadsContext = createContext<DownloadsContextValue | null>(null);
 
 export function DownloadsProvider({ children }: { children: ReactNode }) {
+  const { ready: settingsReady, maxConcurrent, outputDir } = useSettings();
   const [downloads, setDownloads] = useState<DownloadEntry[]>([]);
-  const [maxConcurrent, setMaxConcurrentState] = useState(DEFAULT_MAX_CONCURRENT_DOWNLOADS);
-  const [outputDir, setOutputDir] = useState<string | null>(null);
-  const [isElectron, setIsElectron] = useState(false);
-  const [browserExecutablePath, setBrowserExecutablePathState] = useState("");
-  const [browserIncognito, setBrowserIncognitoState] = useState(false);
-  const [browserUserAgent, setBrowserUserAgentState] = useState("");
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   // Guards against re-promoting the same queued entry twice while its own async
   // startDownload() is still in flight but hasn't committed a status change yet.
   const promotionInFlight = useRef<Set<string>>(new Set());
@@ -156,50 +70,79 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   // watching (e.g. a job reconstructed from /api/jobs that was also just started here).
   const watchedJobIds = useRef<Set<string>>(new Set());
 
-  useEffect(() => {
-    setIsElectron(!!window.electronAPI);
-    getSetting<string | null>("lastDirectory", null).then((dir) => {
-      if (dir) setOutputDir(dir);
-    });
-    getSetting<number>("maxConcurrentDownloads", DEFAULT_MAX_CONCURRENT_DOWNLOADS).then((value) =>
-      setMaxConcurrentState(clampMaxConcurrent(value))
-    );
-    getSetting<string>("browserExecutablePath", "").then(setBrowserExecutablePathState);
-    getSetting<boolean>("browserIncognito", false).then(setBrowserIncognitoState);
-    getSetting<string>("browserUserAgent", "").then(setBrowserUserAgentState);
-  }, []);
+  function patchEntry(id: string, patch: Partial<DownloadEntry>) {
+    setDownloads((prev) => prev.map((d) => (d.id === id ? { ...d, ...patch } : d)));
+  }
 
-  // Reconstructs "downloads in progress" after a reload or in a second tab — the server
-  // keeps every job in src/lib/jobs.ts's Map regardless of which client is watching it.
+  function finishEntry(id: string, patch: Partial<DownloadEntry>) {
+    patchEntry(id, { ...patch, finishedAt: Date.now() });
+  }
+
+  // Merges saved history and jobs the server still knows about (after a reload, or from a
+  // second window). Both dedupe by jobId, so whichever lands first wins and nothing doubles.
   useEffect(() => {
-    fetch("/api/jobs?kind=download")
+    let cancelled = false;
+
+    const history = loadHistory().then((saved) => {
+      if (cancelled) return;
+      setDownloads((prev) => {
+        const known = new Set(prev.map((d) => d.jobId).filter((id): id is string => id !== null));
+        const restored = saved.filter((d) => !d.jobId || !known.has(d.jobId));
+        return restored.length > 0 ? [...restored, ...prev] : prev;
+      });
+    });
+
+    const live = fetch("/api/jobs?kind=download")
       .then((res) => res.json())
       .then(({ jobs }: { jobs: JobSummary[] }) => {
+        if (cancelled) return;
         setDownloads((prev) => {
           const known = new Set(prev.map((d) => d.jobId).filter((id): id is string => id !== null));
           const reconstructed: DownloadEntry[] = jobs
             .filter((job) => !known.has(job.id) && job.candidate)
-            .map((job) => ({
-              id: crypto.randomUUID(),
-              jobId: job.id,
-              candidate: job.candidate as MediaCandidate,
-              sourceUrl: job.sourceUrl ?? (job.candidate as MediaCandidate).mediaUrl,
-              status: (TERMINAL_STATUSES.has(job.status as DownloadStatus)
+            .map((job) => {
+              const status = (TERMINAL_STATUSES.has(job.status as DownloadStatus)
                 ? job.status
-                : "downloading") as DownloadStatus,
-              message: job.message,
-              percent: job.percent,
-              savedPath: job.savedPath,
-              fileName: job.fileName,
-              errorDetail: job.errorDetail,
-            }));
+                : "downloading") as DownloadStatus;
+              return {
+                id: crypto.randomUUID(),
+                jobId: job.id,
+                candidate: job.candidate as MediaCandidate,
+                sourceUrl: job.sourceUrl ?? (job.candidate as MediaCandidate).mediaUrl,
+                status,
+                message: status === "done" ? "Completada" : status === "cancelled" ? "Descarga cancelada." : job.message,
+                percent: job.percent,
+                savedPath: job.savedPath,
+                fileName: job.fileName,
+                errorDetail: job.errorDetail,
+                finishedAt: TERMINAL_STATUSES.has(status) ? job.createdAt : undefined,
+              };
+            });
           return reconstructed.length > 0 ? [...prev, ...reconstructed] : prev;
         });
       })
       .catch(() => {
-        // Best effort — if this fails, the screen just starts empty, as it always did before.
+        // Best effort — if this fails, the list just starts from the saved history.
       });
+
+    // Persisting must wait for the saved history to be merged in, or the first (empty)
+    // render would overwrite it.
+    Promise.allSettled([history, live]).then(() => !cancelled && setHistoryLoaded(true));
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const persistKey = downloads
+    .filter(isPersistable)
+    .map((d) => `${d.id}:${d.status}`)
+    .join("|");
+  useEffect(() => {
+    if (!historyLoaded) return;
+    void saveHistory(downloads);
+    // Only re-save when the set of finished entries changes, not on every progress tick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [persistKey, historyLoaded]);
 
   async function watchDownload(entryId: string, jobId: string) {
     let savedPath: string | undefined;
@@ -209,45 +152,28 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       const finalStatus = await watchJob(jobId, (data) => {
         savedPath = data.savedPath;
         fileName = data.fileName;
-        setDownloads((prev) =>
-          prev.map((d) => (d.id === entryId ? { ...d, message: data.message, percent: data.percent } : d))
-        );
+        patchEntry(entryId, { message: data.message, percent: data.percent });
       });
 
       if (finalStatus === "cancelled") {
-        setDownloads((prev) =>
-          prev.map((d) => (d.id === entryId ? { ...d, status: "cancelled", message: "Descarga cancelada." } : d))
-        );
+        finishEntry(entryId, { status: "cancelled", message: "Descarga cancelada." });
         return;
       }
 
       if (savedPath) {
-        setDownloads((prev) =>
-          prev.map((d) => (d.id === entryId ? { ...d, status: "done", message: `Guardado en: ${savedPath}` } : d))
-        );
+        finishEntry(entryId, { status: "done", message: "Completada", percent: 100, savedPath, fileName });
       } else {
-        setDownloads((prev) =>
-          prev.map((d) => (d.id === entryId ? { ...d, message: "Guardando en el navegador…", percent: 100 } : d))
-        );
+        patchEntry(entryId, { message: "Guardando en el navegador…", percent: 100 });
         await triggerBrowserDownload(jobId, fileName || "video.mp4");
-        setDownloads((prev) =>
-          prev.map((d) => (d.id === entryId ? { ...d, status: "done", message: "Guardado en el navegador." } : d))
-        );
+        finishEntry(entryId, { status: "done", message: "Guardado en el navegador.", fileName });
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setDownloads((prev) =>
-        prev.map((d) =>
-          d.id === entryId
-            ? {
-                ...d,
-                status: message.includes("cancelada") ? "cancelled" : "error",
-                message,
-                errorDetail: errorDetailOf(err),
-              }
-            : d
-        )
-      );
+      finishEntry(entryId, {
+        status: message.includes("cancelada") ? "cancelled" : "error",
+        message,
+        errorDetail: errorDetailOf(err),
+      });
     } finally {
       promotionInFlight.current.delete(entryId);
     }
@@ -259,31 +185,14 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     for (const entry of downloads) {
       if (entry.jobId && !TERMINAL_STATUSES.has(entry.status) && !watchedJobIds.current.has(entry.jobId)) {
         watchedJobIds.current.add(entry.jobId);
-        watchDownload(entry.id, entry.jobId);
+        void watchDownload(entry.id, entry.jobId);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [downloads]);
 
-  function isCandidateActive(candidate: MediaCandidate) {
-    return downloads.some(
-      (d) => d.candidate.mediaUrl === candidate.mediaUrl && (d.status === "queued" || d.status === "downloading")
-    );
-  }
-
-  function enqueueDownload(candidate: MediaCandidate, sourceUrl: string) {
-    if (isCandidateActive(candidate)) return;
-    const id = crypto.randomUUID();
-    setDownloads((prev) => [
-      ...prev,
-      { id, jobId: null, candidate, sourceUrl, status: "queued", message: "En cola…", percent: null },
-    ]);
-  }
-
   async function startDownload(entry: DownloadEntry) {
-    setDownloads((prev) =>
-      prev.map((d) => (d.id === entry.id ? { ...d, status: "downloading", message: "Iniciando…", percent: null } : d))
-    );
+    patchEntry(entry.id, { status: "downloading", message: "Iniciando…", percent: null });
 
     try {
       const res = await fetch("/api/download", {
@@ -295,6 +204,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
           outputDir,
           sourceUrl: entry.sourceUrl,
           candidate: entry.candidate,
+          fileName: entry.preferredName,
         }),
       });
       if (!res.ok) {
@@ -303,28 +213,24 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       }
 
       const { jobId } = await res.json();
-      setDownloads((prev) => prev.map((d) => (d.id === entry.id ? { ...d, jobId } : d)));
+      patchEntry(entry.id, { jobId });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setDownloads((prev) =>
-        prev.map((d) =>
-          d.id === entry.id
-            ? {
-                ...d,
-                status: message.includes("cancelada") ? "cancelled" : "error",
-                message,
-                errorDetail: errorDetailOf(err),
-              }
-            : d
-        )
-      );
+      finishEntry(entry.id, {
+        status: message.includes("cancelada") ? "cancelled" : "error",
+        message,
+        errorDetail: errorDetailOf(err),
+      });
       promotionInFlight.current.delete(entry.id);
     }
   }
 
+  // Promotes queued entries into free slots. Waits for settings so an Electron download
+  // never starts before its output folder is known (it would fall into the in-memory blob path).
   useEffect(() => {
-    const activeCount = downloads.filter((d) => d.status === "downloading").length;
-    const freeSlots = maxConcurrent - activeCount;
+    if (!settingsReady) return;
+    const activeNow = downloads.filter((d) => d.status === "downloading").length;
+    const freeSlots = maxConcurrent - activeNow;
     if (freeSlots <= 0) return;
 
     const toPromote = downloads
@@ -333,90 +239,61 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
 
     for (const entry of toPromote) {
       promotionInFlight.current.add(entry.id);
-      startDownload(entry);
+      void startDownload(entry);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [downloads, maxConcurrent]);
+  }, [downloads, maxConcurrent, settingsReady]);
 
-  async function cancelEntry(entry: DownloadEntry) {
-    if (entry.status === "queued") {
-      setDownloads((prev) =>
-        prev.map((d) => (d.id === entry.id ? { ...d, status: "cancelled", message: "Cancelada (en cola)." } : d))
-      );
-      return;
-    }
-    if (!entry.jobId) return;
-    try {
-      await fetch(`/api/download/${entry.jobId}/cancel`, { method: "POST" });
-    } catch {
-      // watchDownload's stream will still report whatever the job ends up doing
-    }
-  }
+  const value = useMemo<DownloadsContextValue>(() => {
+    const isCandidateActive = (candidate: MediaCandidate) =>
+      downloads.some((d) => d.candidate.mediaUrl === candidate.mediaUrl && isActive(d));
 
-  function dismissEntry(entry: DownloadEntry) {
-    setDownloads((prev) => prev.filter((d) => d.id !== entry.id));
-  }
+    const enqueueDownload = (candidate: MediaCandidate, sourceUrl: string, preferredName?: string) => {
+      if (isCandidateActive(candidate)) return;
+      setDownloads((prev) => [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          jobId: null,
+          candidate,
+          sourceUrl,
+          preferredName,
+          status: "queued",
+          message: "En cola…",
+          percent: null,
+        },
+      ]);
+    };
 
-  async function chooseOutputDir() {
-    // choose-directory already persists lastDirectory server-side (electron/main.js).
-    const dir = await window.electronAPI?.chooseDirectory();
-    if (dir) setOutputDir(dir);
-  }
+    return {
+      downloads,
+      activeCount: downloads.filter(isActive).length,
+      enqueueDownload,
+      isCandidateActive,
+      cancelEntry: async (entry) => {
+        if (entry.status === "queued") {
+          finishEntry(entry.id, { status: "cancelled", message: "Cancelada (en cola)." });
+          return;
+        }
+        if (!entry.jobId) return;
+        try {
+          await fetch(`/api/download/${entry.jobId}/cancel`, { method: "POST" });
+        } catch {
+          // watchDownload's stream will still report whatever the job ends up doing
+        }
+      },
+      dismissEntry: (entry) => setDownloads((prev) => prev.filter((d) => d.id !== entry.id)),
+      retryEntry: (entry) => {
+        setDownloads((prev) => prev.filter((d) => d.id !== entry.id));
+        enqueueDownload(entry.candidate, entry.sourceUrl, entry.preferredName);
+      },
+      clearFinished: () => setDownloads((prev) => prev.filter(isActive)),
+    };
+    // finishEntry/patchEntry only close over setDownloads (stable).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [downloads]);
 
-  function setMaxConcurrent(value: number) {
-    const clamped = clampMaxConcurrent(value);
-    setMaxConcurrentState(clamped);
-    setSetting("maxConcurrentDownloads", clamped);
-  }
-
-  function setBrowserExecutablePath(value: string) {
-    setBrowserExecutablePathState(value);
-    setSetting("browserExecutablePath", value);
-  }
-
-  function setBrowserIncognito(value: boolean) {
-    setBrowserIncognitoState(value);
-    setSetting("browserIncognito", value);
-  }
-
-  function setBrowserUserAgent(value: string) {
-    setBrowserUserAgentState(value);
-    setSetting("browserUserAgent", value);
-  }
-
-  async function chooseBrowserExecutable() {
-    const file = await window.electronAPI?.chooseFile([
-      { name: "Executables", extensions: ["exe", "app"] },
-      { name: "All Files", extensions: ["*"] },
-    ]);
-    if (file) setBrowserExecutablePath(file);
-  }
-
-  return (
-    <DownloadsContext.Provider
-      value={{
-        downloads,
-        maxConcurrent,
-        setMaxConcurrent,
-        outputDir,
-        isElectron,
-        chooseOutputDir,
-        enqueueDownload,
-        isCandidateActive,
-        cancelEntry,
-        dismissEntry,
-        browserExecutablePath,
-        setBrowserExecutablePath,
-        browserIncognito,
-        setBrowserIncognito,
-        browserUserAgent,
-        setBrowserUserAgent,
-        chooseBrowserExecutable,
-      }}
-    >
-      {children}
-    </DownloadsContext.Provider>
-  );
+  return <DownloadsContext.Provider value={value}>{children}</DownloadsContext.Provider>;
 }
 
 export function useDownloads(): DownloadsContextValue {

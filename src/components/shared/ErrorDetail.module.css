@@ -1,0 +1,25 @@
+.details {
+  margin-top: var(--space-2);
+}
+
+.details summary {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  cursor: default;
+  user-select: none;
+}
+
+.details pre {
+  margin: var(--space-2) 0 0;
+  max-height: 200px;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

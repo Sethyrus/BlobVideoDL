@@ -1,0 +1,17 @@
+.name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+  color: var(--text-muted);
+}
+
+.name span {
+  flex-shrink: 0;
+}
+
+.name input {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+}
