@@ -4,6 +4,7 @@ import { createJob, deleteJob, registerAbortController, updateJob } from "@/lib/
 import type { JobCandidate } from "@/lib/jobs";
 import { extractMediaCandidates } from "@/lib/extract/browser";
 import { filterAndExpand, sortForDisplay } from "@/lib/extract/filter";
+import { recoverUnreachableNodes } from "@/lib/extract/mirrors";
 import type { AnalyzedCandidate } from "@/lib/extract/filter";
 import { makeThumbnail, probeMedia } from "@/lib/extract/probe";
 
@@ -102,7 +103,12 @@ async function runAnalyzeJob(
       percent: null,
     });
 
-    const { kept, discarded, unreachable } = await filterAndExpand(raw, { signal });
+    // If the node the site assigned doesn't answer but a numbered sibling serves the same URL,
+    // use the sibling (see mirrors.ts) — otherwise the user is stuck with a dead link.
+    const { candidates: reachable, recovered } = await recoverUnreachableNodes(raw, { signal });
+    if (recovered > 0) console.log(`[analyze] ${recovered} candidato(s) movidos a un nodo alternativo que sí responde`);
+
+    const { kept, discarded, unreachable } = await filterAndExpand(reachable, { signal });
     if (kept.length === 0) {
       throw new Error(
         discarded === 0
