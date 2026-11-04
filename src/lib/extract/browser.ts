@@ -1,4 +1,5 @@
 import { chromium, type Frame, type Page, type Response } from "playwright";
+import { resolveBrowserExecutable } from "./browser-path";
 
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
@@ -85,18 +86,20 @@ export async function extractMediaCandidates(
   const timeoutMs = opts.timeoutMs ?? 25000;
   const signal = opts.signal;
   const headless = opts.headless ?? true;
-  const executablePath = opts.executablePath;
   const incognito = opts.incognito ?? false;
   const customUserAgent = opts.userAgent;
 
   if (signal?.aborted) throw makeAbortError();
+
+  // Throws a user-facing error (surfaced as the job's error) if no usable browser exists.
+  const executablePath = resolveBrowserExecutable(opts.executablePath);
 
   const launchArgs: string[] = [];
   if (incognito) launchArgs.push("--incognito");
 
   const browser = await chromium.launch({
     headless,
-    ...(executablePath ? { executablePath } : {}),
+    executablePath,
     ...(launchArgs.length > 0 ? { args: launchArgs } : {}),
   });
 

@@ -60,7 +60,7 @@ export default function AjustesPage() {
             />
           )}
           {isElectron && (
-            <span className="folder-path">{browserExecutablePath || "Vacío — usa Chromium incluido."}</span>
+            <span className="folder-path">{browserExecutablePath || "Vacío — se detecta Chrome o Edge automáticamente."}</span>
           )}
         </div>
         {isElectron && browserExecutablePath && (
