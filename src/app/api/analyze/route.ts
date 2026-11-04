@@ -27,6 +27,9 @@ export async function POST(req: NextRequest) {
   const executablePath = typeof body?.executablePath === "string" ? body.executablePath.trim() || undefined : undefined;
   const incognito = body?.incognito === true;
   const userAgent = typeof body?.userAgent === "string" ? body.userAgent.trim() || undefined : undefined;
+  // Optional override of the sniffing engine (default: Playwright for unattended runs, the
+  // Network-only CDP engine for manual mode). Not exposed in the UI — for testing/diagnosis.
+  const engine = body?.engine === "playwright" || body?.engine === "cdp" ? body.engine : undefined;
 
   if (!pageUrl) {
     return Response.json({ error: 'Falta el campo "url".' }, { status: 400 });
@@ -43,7 +46,7 @@ export async function POST(req: NextRequest) {
 
   const jobId = crypto.randomUUID();
   createJob(jobId, "analyze");
-  runAnalyzeJob(jobId, pageUrl, interactive, { executablePath, incognito, userAgent });
+  runAnalyzeJob(jobId, pageUrl, interactive, { executablePath, incognito, userAgent, engine });
 
   return Response.json({ jobId }, { status: 202 });
 }
@@ -52,7 +55,7 @@ async function runAnalyzeJob(
   jobId: string,
   pageUrl: string,
   interactive: boolean,
-  browserOpts: { executablePath?: string; incognito?: boolean; userAgent?: string }
+  browserOpts: { executablePath?: string; incognito?: boolean; userAgent?: string; engine?: "playwright" | "cdp" }
 ) {
   const controller = new AbortController();
   registerAbortController(jobId, controller);
@@ -77,12 +80,14 @@ async function runAnalyzeJob(
             executablePath: browserOpts.executablePath,
             incognito: browserOpts.incognito,
             userAgent: browserOpts.userAgent,
+            engine: browserOpts.engine,
           }
         : {
             signal,
             executablePath: browserOpts.executablePath,
             incognito: browserOpts.incognito,
             userAgent: browserOpts.userAgent,
+            engine: browserOpts.engine,
           }
     );
     if (raw.length === 0) {
