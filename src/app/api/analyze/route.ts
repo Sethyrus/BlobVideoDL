@@ -115,45 +115,40 @@ async function runAnalyzeJob(
       );
     }
 
-    // Enrich with real metadata (ffprobe) + a frame thumbnail, politely in parallel.
+    // Enrich with real metadata (ffprobe) + a frame thumbnail. Each candidate runs both at the
+    // same time, and a few candidates run side by side (a small pool, to stay polite with the
+    // CDN) — so a slow server costs the longer of the two timeouts once, not the sum of them
+    // across every candidate.
     let enriched = 0;
+    let nextIndex = 0;
     updateJob(jobId, {
       status: "extracting",
       message: `Analizando ${kept.length} candidatos…`,
       percent: 0,
     });
 
-    for (let i = 0; i < kept.length; i += ENRICH_CONCURRENCY) {
-      if (signal.aborted) throw makeAbortError();
-      const batch = kept.slice(i, i + ENRICH_CONCURRENCY);
-      await Promise.all(
-        batch.map(async (candidate) => {
-          const meta = await probeMedia(candidate.mediaUrl, candidate.headers, { signal });
-          candidate.width = meta.width ?? candidate.width;
-          candidate.height = meta.height ?? candidate.height;
-          candidate.durationSeconds = meta.durationSeconds;
-        })
-      );
-      enriched += batch.length;
-      updateJob(jobId, {
-        status: "extracting",
-        message: `Analizando candidatos… ${enriched}/${kept.length}`,
-        percent: Math.min(90, (enriched / (kept.length + 1)) * 100),
-      });
-    }
-
-    // Thumbnails last so progress can reflect them separately.
-    enriched = 0;
-    for (const candidate of kept) {
-      if (signal.aborted) throw makeAbortError();
-      candidate.thumbnailDataUrl = await makeThumbnail(candidate.mediaUrl, candidate.headers, { signal });
-      enriched++;
-      updateJob(jobId, {
-        status: "extracting",
-        message: `Generando miniaturas… ${enriched}/${kept.length}`,
-        percent: Math.min(99, 90 + (enriched / kept.length) * 10),
-      });
-    }
+    const enrichWorker = async () => {
+      while (nextIndex < kept.length) {
+        if (signal.aborted) throw makeAbortError();
+        const candidate = kept[nextIndex++];
+        const [meta, thumbnail] = await Promise.all([
+          probeMedia(candidate.mediaUrl, candidate.headers, { signal }),
+          makeThumbnail(candidate.mediaUrl, candidate.headers, { signal }),
+        ]);
+        candidate.width = meta.width ?? candidate.width;
+        candidate.height = meta.height ?? candidate.height;
+        candidate.durationSeconds = meta.durationSeconds;
+        candidate.thumbnailDataUrl = thumbnail;
+        enriched++;
+        updateJob(jobId, {
+          status: "extracting",
+          message: `Analizando candidatos… ${enriched}/${kept.length}`,
+          percent: Math.min(99, (enriched / kept.length) * 100),
+        });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(ENRICH_CONCURRENCY, kept.length) }, enrichWorker));
+    if (signal.aborted) throw makeAbortError();
 
     const sorted = sortForDisplay(kept).map((candidate, index) => toJobCandidate(candidate, index));
     updateJob(jobId, {

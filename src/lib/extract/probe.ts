@@ -3,7 +3,9 @@ import { existsSync } from "node:fs";
 import { buildHeaderLines, ffprobeBinaryPath, ffmpegBinaryPath, networkInputFlags } from "./ffmpeg";
 
 const PROBE_TIMEOUT_MS = 20000;
-const THUMBNAIL_TIMEOUT_MS = 25000;
+// Kept short on purpose: a thumbnail is a nicety, and on a slow CDN node it would otherwise
+// add its whole timeout to every analysis for nothing (the UI falls back to an icon).
+const THUMBNAIL_TIMEOUT_MS = 12000;
 const THUMBNAIL_SEEK_SECONDS = 2;
 
 /**
