@@ -36,6 +36,8 @@ export function buildHeaderLines(headers: Record<string, string>): string {
   );
 }
 
+const NETWORK_IDLE_TIMEOUT_US = "30000000"; // 30s without any data
+
 /**
  * Input-side flags shared by every ffmpeg/ffprobe invocation that opens a remote
  * media URL. The protocol whitelist keeps AES-128 key fetches working if a stream
@@ -46,7 +48,11 @@ export function buildHeaderLines(headers: Record<string, string>): string {
  * since the demuxer it actually opens has no such option.
  */
 export function networkInputFlags(mediaUrl: string): string[] {
-  const flags = ["-protocol_whitelist", "file,http,https,tcp,tls,crypto"];
+  // -rw_timeout (µs, a protocol AVOption valid for HLS, DASH and plain http/https alike):
+  // without it ffmpeg waits forever on a CDN node that accepts the connection but never
+  // answers, and the UI sits at "Preparando la descarga" indefinitely. It's a per-read
+  // inactivity limit, not a total one, so long downloads that keep flowing are unaffected.
+  const flags = ["-protocol_whitelist", "file,http,https,tcp,tls,crypto", "-rw_timeout", NETWORK_IDLE_TIMEOUT_US];
   if (/\.m3u8(\?|$)/i.test(mediaUrl)) {
     flags.push("-allowed_extensions", "ALL", "-extension_picky", "0");
   }
@@ -71,6 +77,7 @@ function classifyFfmpegFailure(stderrTail: string): { summary: string; detail: s
   if (
     /Connection to tcp:\/\/.*failed/i.test(stderrTail) ||
     /Connection timed out/i.test(stderrTail) ||
+    /Operation timed out/i.test(stderrTail) ||
     /Could not resolve host/i.test(stderrTail) ||
     /Network is unreachable/i.test(stderrTail) ||
     /No route to host/i.test(stderrTail) ||
