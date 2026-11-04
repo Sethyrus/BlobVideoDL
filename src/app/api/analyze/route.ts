@@ -4,7 +4,7 @@ import { createJob, deleteJob, registerAbortController, updateJob } from "@/lib/
 import type { JobCandidate } from "@/lib/jobs";
 import { extractMediaCandidates } from "@/lib/extract/browser";
 import { filterAndExpand, sortForDisplay } from "@/lib/extract/filter";
-import { recoverUnreachableNodes } from "@/lib/extract/mirrors";
+import { pickBestNodes } from "@/lib/extract/mirrors";
 import type { AnalyzedCandidate } from "@/lib/extract/filter";
 import { makeThumbnail, probeMedia } from "@/lib/extract/probe";
 
@@ -103,10 +103,10 @@ async function runAnalyzeJob(
       percent: null,
     });
 
-    // If the node the site assigned doesn't answer but a numbered sibling serves the same URL,
-    // use the sibling (see mirrors.ts) — otherwise the user is stuck with a dead link.
-    const { candidates: reachable, recovered } = await recoverUnreachableNodes(raw, { signal });
-    if (recovered > 0) console.log(`[analyze] ${recovered} candidato(s) movidos a un nodo alternativo que sí responde`);
+    // The node the site assigned can be dead or crawling while a numbered sibling serves the same
+    // URL fine — prefer the best one (see mirrors.ts) so the download doesn't sit at "Preparando…".
+    const { candidates: reachable, moved } = await pickBestNodes(raw, { signal });
+    if (moved > 0) console.log(`[analyze] ${moved} candidato(s) movidos a un nodo del CDN más rápido o que sí responde`);
 
     const { kept, discarded, unreachable } = await filterAndExpand(reachable, { signal });
     if (kept.length === 0) {
