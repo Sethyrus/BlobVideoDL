@@ -8,12 +8,14 @@ import {
   SNIFFABLE_CONTENT_TYPE_RE,
   USER_AGENT,
   candidatesFromHtmls,
+  cleanPageTitle,
   createCollector,
   defaultHeadersFor,
   kindOf,
   makeAbortError,
   mergeCandidates,
   urlsFromBody,
+  type ExtractionResult,
   type MediaCandidate,
 } from "./sniff-core";
 
@@ -69,7 +71,7 @@ export async function extractMediaCandidates(
      */
     engine?: SniffEngine;
   } = {}
-): Promise<MediaCandidate[]> {
+): Promise<ExtractionResult> {
   const timeoutMs = opts.timeoutMs ?? 25000;
   const signal = opts.signal;
   const headless = opts.headless ?? true;
@@ -181,7 +183,8 @@ export async function extractMediaCandidates(
       const frameCandidates = await extractFromFrames(page, pageUrl).catch(() => []);
       candidates = mergeCandidates(candidates, frameCandidates);
       if (signal?.aborted) throw makeAbortError();
-      return candidates;
+      const pageTitle = cleanPageTitle(await page.title().catch(() => ""));
+      return { candidates, pageTitle };
     } finally {
       for (const timer of pokeTimers) clearTimeout(timer);
     }

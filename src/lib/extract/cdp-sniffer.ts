@@ -9,12 +9,14 @@ import {
   SNIFFABLE_CONTENT_TYPE_RE,
   USER_AGENT,
   candidatesFromHtmls,
+  cleanPageTitle,
   createCollector,
   defaultHeadersFor,
   kindOf,
   makeAbortError,
   mergeCandidates,
   urlsFromBody,
+  type ExtractionResult,
   type MediaCandidate,
 } from "./sniff-core";
 
@@ -134,7 +136,7 @@ export async function extractWithCdp(
     incognito?: boolean;
     userAgent?: string;
   }
-): Promise<MediaCandidate[]> {
+): Promise<ExtractionResult> {
   const { executablePath, headless, timeoutMs, signal } = opts;
   if (signal?.aborted) throw makeAbortError();
 
@@ -210,6 +212,7 @@ export async function extractWithCdp(
     const htmlCandidates: MediaCandidate[] = [];
     const sessions = new Set<string>();
     let mainSession: string | null = null;
+    let mainTargetId: string | null = null;
     let ua = opts.userAgent || (headless ? USER_AGENT : "");
     // requestId -> data we need when the response/body arrives (ids are unique per session).
     const requestHeaders = new Map<string, Record<string, string>>();
@@ -335,6 +338,7 @@ export async function extractWithCdp(
     const firstPage = (targetInfos as Array<{ type: string; targetId: string }>).find((t) => t.type === "page");
     if (!firstPage) throw new CdpLaunchError("el navegador no abrió ninguna pestaña");
     const attached = await cdp.send("Target.attachToTarget", { targetId: firstPage.targetId, flatten: true });
+    mainTargetId = firstPage.targetId;
     mainSession = attached.sessionId as string;
     await attach(mainSession, "page");
 
@@ -358,7 +362,18 @@ export async function extractWithCdp(
     if (candidates.length === 0 && navigationError) {
       throw new Error(`No se pudo cargar la página (${navigationError}). Comprueba la URL o tu conexión.`);
     }
-    return candidates;
+
+    // The Target domain (not Runtime) already carries each tab's title — reading it keeps
+    // the page unaware of us, which is the whole point of this engine.
+    let pageTitle: string | undefined;
+    try {
+      const { targetInfos } = await cdp.send("Target.getTargets");
+      const main = (targetInfos as Array<{ targetId: string; title?: string }>).find((t) => t.targetId === mainTargetId);
+      pageTitle = cleanPageTitle(main?.title);
+    } catch {
+      // browser already gone (user closed the window) — the name just falls back to the host
+    }
+    return { candidates, pageTitle };
   } catch (err) {
     if (signal?.aborted) throw makeAbortError();
     throw err;

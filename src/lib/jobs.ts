@@ -33,6 +33,8 @@ export interface Job {
   /** Only set on analyze jobs once they reach `done` (see api/analyze/route.ts). */
   candidates?: JobCandidate[];
   discardedCount?: number;
+  /** Title of the analyzed page, when it had one — the UI proposes it as the file name. */
+  pageTitle?: string;
   /** Display-only snapshot of what a download job is for, so /api/jobs can reconstruct a real card after a reload. */
   sourceUrl?: string;
   sourceCandidate?: JobCandidate;

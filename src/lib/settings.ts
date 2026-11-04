@@ -6,6 +6,13 @@ declare global {
       chooseFile: (filters?: Array<{ name: string; extensions: string[] }>) => Promise<string | null>;
       getSetting: (key: string) => Promise<unknown>;
       setSetting: (key: string, value: unknown) => Promise<void>;
+      getDefaultDownloadDir: () => Promise<string>;
+      /** Resolves to null on success or a readable error message. */
+      openPath: (target: string) => Promise<string | null>;
+      showInFolder: (target: string) => Promise<string | null>;
+      pathExists: (target: string) => Promise<boolean>;
+      readHistory: () => Promise<unknown[]>;
+      writeHistory: (entries: unknown[]) => Promise<void>;
     };
   }
 }

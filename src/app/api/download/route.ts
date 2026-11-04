@@ -4,7 +4,7 @@ import { mkdtemp, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { downloadToMp4 } from "@/lib/extract/ffmpeg";
-import { filenameFor } from "@/lib/filename";
+import { filenameFor, uniqueFileName } from "@/lib/filename";
 import { createJob, getJob, updateJob, registerAbortController, scheduleOrphanCleanup } from "@/lib/jobs";
 import type { JobCandidate } from "@/lib/jobs";
 
@@ -26,6 +26,8 @@ export async function POST(req: NextRequest) {
   const sourceUrl = typeof body?.sourceUrl === "string" && body.sourceUrl.trim() ? body.sourceUrl.trim() : undefined;
   const candidate: JobCandidate | undefined =
     body?.candidate && typeof body.candidate === "object" ? (body.candidate as JobCandidate) : undefined;
+  // Optional name the user chose (usually the page title); sanitized by filenameFor.
+  const preferredName = typeof body?.fileName === "string" && body.fileName.trim() ? body.fileName : undefined;
   const headers =
     body?.headers && typeof body.headers === "object" && !Array.isArray(body.headers)
       ? Object.fromEntries(
@@ -51,7 +53,7 @@ export async function POST(req: NextRequest) {
   const jobId = crypto.randomUUID();
   createJob(jobId, "download");
   updateJob(jobId, { sourceUrl, sourceCandidate: candidate });
-  runJob(jobId, mediaUrl, headers, outputDir);
+  runJob(jobId, mediaUrl, headers, outputDir, preferredName);
 
   return Response.json({ jobId }, { status: 202 });
 }
@@ -60,7 +62,8 @@ async function runJob(
   jobId: string,
   mediaUrl: string,
   headers: Record<string, string>,
-  outputDir: string | null
+  outputDir: string | null,
+  preferredName?: string
 ) {
   const controller = new AbortController();
   registerAbortController(jobId, controller);
@@ -70,7 +73,10 @@ async function runJob(
   // not a temp file. Plain-browser mode keeps the old temp dir + /file + blob-download flow.
   let tempDir: string | null = null;
   let outPath: string | null = null;
-  const fileName = filenameFor(mediaUrl);
+  // A chosen name must never overwrite an existing file in the user's folder.
+  const fileName = outputDir
+    ? uniqueFileName(outputDir, filenameFor(mediaUrl, preferredName))
+    : filenameFor(mediaUrl, preferredName);
   let preparingHint: ReturnType<typeof setTimeout> | null = null;
 
   try {
@@ -110,7 +116,7 @@ async function runJob(
     );
 
     if (outputDir) {
-      updateJob(jobId, { status: "done", message: "Listo.", percent: 100, savedPath: outPath });
+      updateJob(jobId, { status: "done", message: "Listo.", percent: 100, savedPath: outPath, fileName });
     } else {
       updateJob(jobId, { status: "done", message: "Listo.", percent: 100, filePath: outPath, fileName });
       scheduleOrphanCleanup(jobId, () => {

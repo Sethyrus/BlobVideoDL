@@ -71,7 +71,7 @@ async function runAnalyzeJob(
       percent: null,
     });
 
-    const raw = await extractMediaCandidates(
+    const { candidates: raw, pageTitle } = await extractMediaCandidates(
       pageUrl,
       interactive
         ? {
@@ -166,6 +166,7 @@ async function runAnalyzeJob(
       percent: 100,
       candidates: sorted,
       discardedCount: discarded,
+      pageTitle,
     });
     scheduleAnalyzeCleanup(jobId);
   } catch (err) {

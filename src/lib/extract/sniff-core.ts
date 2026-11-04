@@ -46,6 +46,19 @@ export interface MediaCandidate {
   source: "network" | "body" | "page";
 }
 
+/** What an engine hands back: the raw candidates plus the page's title, when it had one. */
+export interface ExtractionResult {
+  candidates: MediaCandidate[];
+  pageTitle?: string;
+}
+
+/** Normalises a page title; Chromium reports the URL itself as the title of an untitled page. */
+export function cleanPageTitle(title: string | undefined | null): string | undefined {
+  const t = (title ?? "").replace(/\s+/g, " ").trim();
+  if (!t || t === "about:blank" || /^https?:\/\//i.test(t)) return undefined;
+  return t.slice(0, 300);
+}
+
 export function makeAbortError(): Error {
   const err = new Error("Extracción cancelada.");
   err.name = "AbortError";

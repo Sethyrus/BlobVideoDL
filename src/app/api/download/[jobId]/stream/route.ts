@@ -58,6 +58,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ jobId: s
           fileName: job.fileName,
           candidates: job.candidates,
           discardedCount: job.discardedCount,
+          pageTitle: job.pageTitle,
         });
         if (TERMINAL_STATUSES.has(job.status)) close();
       }, POLL_MS);

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeTheme } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
@@ -41,6 +41,25 @@ function readSettings() {
 function writeSettings(patch) {
   fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true });
   fs.writeFileSync(SETTINGS_PATH, JSON.stringify({ ...readSettings(), ...patch }));
+}
+
+// Download history lives in its own file: it changes on every finished download and
+// rewriting settings.json each time would risk clobbering the user's settings.
+const HISTORY_PATH = path.join(app.getPath("userData"), "history.json");
+const HISTORY_MAX_ENTRIES = 100;
+
+function readHistory() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(HISTORY_PATH, "utf8"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeHistory(entries) {
+  fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
+  fs.writeFileSync(HISTORY_PATH, JSON.stringify(entries.slice(-HISTORY_MAX_ENTRIES)));
 }
 
 let mainWindow;
@@ -118,8 +137,12 @@ function waitForJobsToSettle(timeoutMs) {
 
 function createWindow(url) {
   mainWindow = new BrowserWindow({
-    width: 760,
-    height: 640,
+    width: 960,
+    height: 720,
+    minWidth: 640,
+    minHeight: 520,
+    // Matches the app's --bg token so there is no white flash before the page paints.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#1e1e20" : "#f6f6f7",
     // A packaged app already gets its window/taskbar icon from the .exe itself
     // (see build.win.icon in package.json) — this only matters for `electron:dev`,
     // which runs the unpackaged electron.exe and would otherwise show its default icon.
@@ -246,6 +269,28 @@ if (!gotSingleInstanceLock) {
 
     ipcMain.handle("set-setting", (_event, key, value) => {
       writeSettings({ [key]: value });
+    });
+
+    ipcMain.handle("get-default-download-dir", () => app.getPath("downloads"));
+
+    // Both only act on files the app itself produced (paths come from the download
+    // history), and report a readable error instead of throwing when the file is gone.
+    ipcMain.handle("open-path", async (_event, target) => {
+      if (typeof target !== "string" || !fs.existsSync(target)) return "El archivo ya no existe.";
+      return (await shell.openPath(target)) || null;
+    });
+
+    ipcMain.handle("show-in-folder", (_event, target) => {
+      if (typeof target !== "string" || !fs.existsSync(target)) return "El archivo ya no existe.";
+      shell.showItemInFolder(target);
+      return null;
+    });
+
+    ipcMain.handle("path-exists", (_event, target) => typeof target === "string" && fs.existsSync(target));
+
+    ipcMain.handle("read-history", () => readHistory());
+    ipcMain.handle("write-history", (_event, entries) => {
+      if (Array.isArray(entries)) writeHistory(entries);
     });
 
     if (app.isPackaged) {
