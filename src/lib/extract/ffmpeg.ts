@@ -59,6 +59,19 @@ export function networkInputFlags(mediaUrl: string): string[] {
   return flags;
 }
 
+const ETA_MIN_MEASURE_SECONDS = 20;
+
+/** "~4 h 10 min", "~35 min", "<1 min" — a rough remaining-time label for a download. */
+function formatEta(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 1) return "<1 min";
+  if (minutes < 60) return `~${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `~${h} h` : `~${h} h ${m} min`;
+}
+
 export interface DownloadProgress {
   /** 0-100, or null when we don't yet know the total duration to compute a percentage. */
   percent: number | null;
@@ -161,6 +174,11 @@ export function downloadToMp4(
     });
 
     let stdoutBuf = "";
+    // ETA: measured here rather than taken from ffmpeg's "speed=", which starts inflated by
+    // buffered data and then drifts for minutes (observed: "1 h 36 min" climbing to "3 h 39 min").
+    // Media seconds produced per wall-clock second since the first progress line, and nothing
+    // is quoted until we have a real stretch of measurement.
+    let firstProgress: { at: number; outSeconds: number } | null = null;
     proc.stdout.on("data", (chunk: Buffer) => {
       if (!onProgress) return;
       stdoutBuf += chunk.toString();
@@ -175,9 +193,21 @@ export function downloadToMp4(
             durationSeconds && durationSeconds > 0
               ? Math.max(0, Math.min(99, (outSeconds / durationSeconds) * 100))
               : null;
+          if (Number.isFinite(outSeconds) && !firstProgress) firstProgress = { at: Date.now(), outSeconds };
+          let eta = "";
+          if (durationSeconds && firstProgress) {
+            const elapsed = (Date.now() - firstProgress.at) / 1000;
+            const produced = outSeconds - firstProgress.outSeconds;
+            if (elapsed >= ETA_MIN_MEASURE_SECONDS && produced > 0) {
+              eta = formatEta((durationSeconds - outSeconds) / (produced / elapsed));
+            }
+          }
           onProgress({
             percent,
-            message: percent !== null ? `Descargando… ${percent.toFixed(0)}%` : "Descargando…",
+            message:
+              percent !== null
+                ? `Descargando… ${percent.toFixed(0)}%${eta ? ` · quedan ${eta}` : ""}`
+                : "Descargando…",
           });
         } else if (key === "progress" && value === "end") {
           onProgress({ percent: 100, message: "Empaquetando el archivo…" });

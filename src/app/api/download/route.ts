@@ -5,11 +5,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { downloadToMp4 } from "@/lib/extract/ffmpeg";
 import { filenameFor } from "@/lib/filename";
-import { createJob, updateJob, registerAbortController, scheduleOrphanCleanup } from "@/lib/jobs";
+import { createJob, getJob, updateJob, registerAbortController, scheduleOrphanCleanup } from "@/lib/jobs";
 import type { JobCandidate } from "@/lib/jobs";
 
 export const runtime = "nodejs";
 export const maxDuration = 3600;
+
+// How long the "preparing" phase may stay silent before we tell the user it is slow.
+const PREPARING_HINT_MS = 15000;
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
@@ -68,6 +71,7 @@ async function runJob(
   let tempDir: string | null = null;
   let outPath: string | null = null;
   const fileName = filenameFor(mediaUrl);
+  let preparingHint: ReturnType<typeof setTimeout> | null = null;
 
   try {
     updateJob(jobId, {
@@ -82,6 +86,18 @@ async function runJob(
       tempDir = await mkdtemp(path.join(tmpdir(), "blobdl-"));
       outPath = path.join(tempDir, "output.mp4");
     }
+
+    // ffmpeg stays silent while it opens the input (an MP4 with its index at the end has to
+    // be read from the far end first). On a slow CDN node that can take minutes, and the
+    // user would stare at an unchanged "Preparando…" — say what's going on instead.
+    preparingHint = setTimeout(() => {
+      if (getJob(jobId)?.status === "extracting") {
+        updateJob(jobId, {
+          message:
+            "Conectando con el servidor del vídeo… está tardando más de lo normal (probablemente el servidor va lento). Puedes cancelar y volver a analizar el enlace para probar con otro servidor.",
+        });
+      }
+    }, PREPARING_HINT_MS);
 
     await downloadToMp4(
       mediaUrl,
@@ -126,5 +142,7 @@ async function runJob(
     // A cancelled/failed job never reaches the success path above — without this it
     // would stay in memory forever instead of expiring like a finished job does.
     scheduleOrphanCleanup(jobId, () => {});
+  } finally {
+    if (preparingHint) clearTimeout(preparingHint);
   }
 }
