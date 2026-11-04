@@ -13,7 +13,7 @@ const MIN_MP4_BYTES = 2 * 1024 * 1024;
 const MASTER_M3U8_HINT_RE = /#EXT-X-STREAM-INF/i;
 const STREAM_INF_RESOLUTION_RE = /RESOLUTION=(\d+)x(\d+)/i;
 // Liveness checks hit the candidate's own CDN. A node that accepts the connection but never
-// answers (seen with a half-dead edge node) would otherwise stall the whole analysis.
+// answers (seen with a half-dead CDN edge node) would otherwise stall the whole analysis.
 const REQUEST_TIMEOUT_MS = 10000;
 
 export interface AnalyzedCandidate {

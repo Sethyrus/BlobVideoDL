@@ -43,11 +43,11 @@ const UNSAFE_FRAME_HOST_RE = /(?:recaptcha|hcaptcha|turnstile|challenges\.cloudf
  * 1. Network requests whose URL is itself a media URL (classic sniffing). Masking
  *    navigator.webdriver is required — several embed hosts refuse to initialize the
  *    player when they detect automation.
- * 2. Response bodies of text-like responses (example.net resolves its stream via an
+ * 2. Response bodies of text-like responses (some sites resolve their stream via an
  *    internal API whose JSON carries the signed .m3u8, and its anti-bot scripts
  *    navigate the page away before the player ever requests the manifest).
  * 3. Frame HTML, scanned unconditionally and merged with whatever network turned up
- *    (packed-site.example ships the signed URL obfuscated with the Dean Edwards packer inside
+ *    (some players ship the signed URL obfuscated with the Dean Edwards packer inside
  *    the player iframe; its JWPlayer setup races its own jwplayer.js load and
  *    sometimes never starts, so nothing hits the network — but a single unrelated
  *    network hit elsewhere on the page must not suppress this scan).
@@ -261,8 +261,8 @@ function isUnsafeFrame(frame: Frame): boolean {
 }
 
 /**
- * Reads a text-like response body and looks for media URLs in it. Sites like
- * example.net fetch the signed stream URL via an internal API whose JSON response
+ * Reads a text-like response body and looks for media URLs in it. Some sites
+ * fetch the signed stream URL via an internal API whose JSON response
  * never shows up as a media request (their anti-bot scripts kill the page before
  * the player starts), so the URL is only visible inside the response body.
  */
