@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
 
@@ -27,7 +27,7 @@ export function resolveBrowserExecutable(userPath?: string): string {
         `El navegador configurado en Ajustes no existe: ${custom}. Elige otro o déjalo vacío para usar Chrome/Edge.`
       );
     }
-    return custom;
+    return normalizeUserPath(custom);
   }
 
   for (const candidate of [...chromeCandidates(), ...edgeCandidates()]) {
@@ -43,6 +43,28 @@ export function resolveBrowserExecutable(userPath?: string): string {
 
   throw new Error(
     "No se encontró Chrome ni Edge en este equipo. Instala uno de ellos, o elige un navegador basado en Chromium (Brave, Chromium, Vivaldi…) en Ajustes."
+  );
+}
+
+/**
+ * On macOS an app is a folder (`Brave Browser.app`) and the file picker hands back that
+ * folder, not the executable inside it — launching it fails with EACCES. Resolve it to
+ * `<app>/Contents/MacOS/<binary>`; any other directory is rejected with a clear message.
+ */
+function normalizeUserPath(raw: string): string {
+  const p = raw.length > 1 ? raw.replace(/[\\/]+$/, "") : raw; // tolerate a trailing slash
+  if (!statSync(p).isDirectory()) return p;
+
+  const macosDir = path.join(p, "Contents", "MacOS");
+  if (p.toLowerCase().endsWith(".app") && existsSync(macosDir)) {
+    const bins = readdirSync(macosDir);
+    // Usually the binary is named like the bundle ("Brave Browser"); otherwise take the only one.
+    const preferred = path.basename(p).replace(/\.app$/i, "");
+    const bin = bins.includes(preferred) ? preferred : bins.length === 1 ? bins[0] : undefined;
+    if (bin) return path.join(macosDir, bin);
+  }
+  throw new Error(
+    `El navegador configurado en Ajustes es una carpeta, no un ejecutable: ${p}. Elige el archivo del navegador (en macOS, el binario dentro de Contents/MacOS).`
   );
 }
 
