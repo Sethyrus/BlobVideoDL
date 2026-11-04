@@ -8,7 +8,7 @@ Herramienta personal para descargar vídeos que se reproducen mediante una URL `
 npm install
 ```
 
-Esto también descarga Chromium (para Playwright) y vendoriza un binario de ffmpeg en `vendor/ffmpeg/` (ver el porqué en [CLAUDE.md](./CLAUDE.md)).
+Esto también descarga Chromium (solo para desarrollo; la app empaquetada usa el Chrome o Edge del sistema, o el navegador Chromium que elijas en Ajustes) y vendoriza un binario de ffmpeg en `vendor/ffmpeg/` (ver el porqué en [CLAUDE.md](./CLAUDE.md)).
 
 ## Uso
 
@@ -33,7 +33,7 @@ La versión de escritorio añade un selector de carpeta nativo: ffmpeg escribe e
 
 ## Cómo funciona
 
-1. Se abre la página en un Chromium headless con `navigator.webdriver` camuflado (varios sitios rechazan inicializar el reproductor si detectan automatización).
+1. Se abre la página en un navegador Chromium (Chrome/Edge del sistema, o el que elijas en Ajustes) en modo headless con `navigator.webdriver` camuflado (varios sitios rechazan inicializar el reproductor si detectan automatización).
 2. Se observa la red hasta encontrar la primera petición a un `.m3u8`/`.mp4`.
 3. Se descarga y remuxea con ffmpeg a un único `.mp4`, reenviando las cabeceras (Referer, User-Agent...) que usó el navegador — algunos CDN atan el token de acceso a ellas. El progreso se retransmite en tiempo real por Server-Sent Events mientras dura la descarga, y se puede cancelar en cualquier momento.
 

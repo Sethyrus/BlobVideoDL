@@ -12,6 +12,9 @@ process.env.PLAYWRIGHT_BROWSERS_PATH = process.env.PLAYWRIGHT_BROWSERS_PATH || "
 
 const PROJECT_ROOT = path.join(__dirname, "..");
 const EMBEDDED_SERVER_PORT = 4173;
+// Loopback only: the embedded server has no auth, so it shouldn't be reachable from the LAN.
+const EMBEDDED_SERVER_HOST = "127.0.0.1";
+const EMBEDDED_SERVER_URL = `http://${EMBEDDED_SERVER_HOST}:${EMBEDDED_SERVER_PORT}`;
 const DEV_SERVER_URL = "http://localhost:3000";
 
 // In a packaged app, process.cwd() isn't the project root, and the vendored ffmpeg
@@ -161,17 +164,38 @@ function createWindow(url) {
   });
 }
 
-// Runs the app's own Next.js server inside Electron's main process (custom-server
-// pattern) instead of spawning a separate `next start` child process, so the whole
-// thing lives and dies with the Electron app. Only used when packaged — in dev,
-// `npm run electron:dev` already has a real `next dev` running with hot reload.
+// Runs the app's own Next.js server inside Electron's main process instead of spawning a
+// separate `next start` child process, so the whole thing lives and dies with the Electron
+// app (jobs.ts keeps its state on globalThis, which the close-confirmation flow relies on).
+// Only used when packaged — in dev, `npm run electron:dev` already has a real `next dev`
+// running with hot reload.
+//
+// The packaged app ships Next's *standalone* output (resources/server, see `extraResources`
+// in package.json) rather than the whole node_modules. Its server.js starts listening as a
+// side effect of being required, so we only have to configure it through env vars and wait
+// until it answers. Note server.js calls process.chdir() into its own folder; nothing in
+// the main process relies on the cwd (all paths here are absolute).
 async function startEmbeddedServer() {
-  const next = require("next");
-  const nextApp = next({ dev: false, dir: PROJECT_ROOT });
-  const handle = nextApp.getRequestHandler();
-  await nextApp.prepare();
-  await new Promise((resolve) => {
-    http.createServer((req, res) => handle(req, res)).listen(EMBEDDED_SERVER_PORT, resolve);
+  process.env.PORT = String(EMBEDDED_SERVER_PORT);
+  process.env.HOSTNAME = EMBEDDED_SERVER_HOST;
+  require(path.join(process.resourcesPath, "server", "server.js"));
+  await waitForServer(EMBEDDED_SERVER_URL, 30000);
+}
+
+function waitForServer(url, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve, reject) => {
+    const attempt = () => {
+      const req = http.get(url, (res) => {
+        res.resume();
+        resolve();
+      });
+      req.on("error", () => {
+        if (Date.now() > deadline) reject(new Error(`El servidor interno no arrancó en ${url}`));
+        else setTimeout(attempt, 200);
+      });
+    };
+    attempt();
   });
 }
 
@@ -226,14 +250,14 @@ if (!gotSingleInstanceLock) {
 
     if (app.isPackaged) {
       await startEmbeddedServer();
-      createWindow(`http://localhost:${EMBEDDED_SERVER_PORT}`);
+      createWindow(EMBEDDED_SERVER_URL);
     } else {
       createWindow(DEV_SERVER_URL);
     }
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        createWindow(app.isPackaged ? `http://localhost:${EMBEDDED_SERVER_PORT}` : DEV_SERVER_URL);
+        createWindow(app.isPackaged ? EMBEDDED_SERVER_URL : DEV_SERVER_URL);
       }
     });
   });

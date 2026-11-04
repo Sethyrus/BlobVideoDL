@@ -9,8 +9,9 @@
 // Picks the archive matching the host OS (process.platform), since this script is
 // meant to be run on the machine you're building/packaging for (e.g. run it on
 // Windows to produce the Windows ffmpeg.exe for the Electron build). BtbN only
-// publishes Windows and Linux builds, and both are "gpl/full" builds (all demuxers,
-// including DASH's .mpd support). On macOS there's no equivalent trusted "latest"
+// publishes Windows and Linux builds: Linux uses the static "gpl" build, Windows the
+// "lgpl-shared" one (smaller: shared DLLs, no GPL encoders we don't use). Both include
+// every demuxer we need, DASH's .mpd support among them. On macOS there's no equivalent trusted "latest"
 // build to pull from, so instead we copy the ffmpeg/ffprobe binaries from a local
 // Homebrew install of `ffmpeg-full` (`brew install ffmpeg-full`) — deliberately NOT
 // the plain `ffmpeg` formula, which is compiled without `--enable-libxml2` and so
@@ -39,12 +40,19 @@ const TARGETS = {
     ],
   },
   win32: {
-    archiveUrl: "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+    // "lgpl-shared": ffmpeg.exe/ffprobe.exe are tiny launchers that share the same DLLs
+    // (the static "gpl" build embeds every library twice, once per exe, and adds
+    // x264/x265 encoders we never use — we only ever remux with `-c copy` and encode
+    // one mjpeg thumbnail). The DLLs must travel next to the exes; `extraResources`
+    // already copies the whole vendor/ffmpeg dir.
+    archiveUrl: "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl-shared.zip",
     archiveName: "ffmpeg.zip",
     bins: [
       { binName: "ffmpeg.exe", extractedRelPath: ["bin", "ffmpeg.exe"] },
       { binName: "ffprobe.exe", extractedRelPath: ["bin", "ffprobe.exe"] },
     ],
+    // Every bin/*.dll of the archive is copied alongside the exes.
+    copyDlls: true,
   },
 };
 
@@ -105,7 +113,13 @@ async function main() {
     );
   }
 
-  const missing = target.bins.filter((bin) => !existsSync(path.join(VENDOR_DIR, bin.binName)));
+  const hasDlls = () => existsSync(VENDOR_DIR) && readdirSync(VENDOR_DIR).some((f) => f.toLowerCase().endsWith(".dll"));
+  // A vendor dir left over from the old static gpl build has the exes but no DLLs, and the
+  // shared-build exes can't run without them — so treat that as "everything missing".
+  const needsDlls = target.copyDlls && !hasDlls();
+  const missing = needsDlls
+    ? target.bins
+    : target.bins.filter((bin) => !existsSync(path.join(VENDOR_DIR, bin.binName)));
   if (missing.length === 0) {
     console.log(`[setup-ffmpeg] ya presente en ${VENDOR_DIR}, nada que hacer.`);
     return;
@@ -140,6 +154,15 @@ async function main() {
       chmodSync(binPath, 0o755);
     }
     console.log(`[setup-ffmpeg] listo: ${binPath}`);
+  }
+
+  if (target.copyDlls) {
+    const binDir = path.join(extractDir, topLevelDir, "bin");
+    for (const file of readdirSync(binDir)) {
+      if (!file.toLowerCase().endsWith(".dll")) continue;
+      renameSync(path.join(binDir, file), path.join(VENDOR_DIR, file));
+      console.log(`[setup-ffmpeg] listo: ${path.join(VENDOR_DIR, file)}`);
+    }
   }
 
   rmSync(archivePath, { force: true });

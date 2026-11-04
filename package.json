@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "electron:dev": "concurrently -k \"next dev\" \"wait-on http://localhost:3000 && electron .\"",
-    "dist:win": "next build && electron-builder --win",
+    "dist:win": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --win",
     "postinstall": "cross-env PLAYWRIGHT_BROWSERS_PATH=0 playwright install chromium && node scripts/setup-ffmpeg.mjs",
     "generate-icons": "node scripts/generate-icons.mjs"
   },
@@ -41,23 +41,25 @@
       "output": "release"
     },
     "asar": false,
+    "afterPack": "scripts/after-pack.cjs",
     "compression": "maximum",
+    "electronLanguages": [
+      "es",
+      "en-US"
+    ],
     "files": [
-      ".next/**",
-      "!.next/cache/**",
-      "node_modules/**",
-      "!node_modules/@next/swc-*/**",
-      "!node_modules/sharp/**",
-      "!node_modules/@img/**",
-      "!node_modules/png-to-ico/**",
-      "!node_modules/pngjs/**",
       "electron/**",
-      "package.json"
+      "package.json",
+      "!node_modules/**/*"
     ],
     "extraResources": [
       {
         "from": "vendor/ffmpeg",
         "to": "ffmpeg"
+      },
+      {
+        "from": ".next/standalone",
+        "to": "server"
       }
     ],
     "win": {
