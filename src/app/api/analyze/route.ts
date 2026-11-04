@@ -97,12 +97,16 @@ async function runAnalyzeJob(
       percent: null,
     });
 
-    const { kept, discarded } = await filterAndExpand(raw, { signal });
+    const { kept, discarded, unreachable } = await filterAndExpand(raw, { signal });
     if (kept.length === 0) {
       throw new Error(
-        discarded > 0
-          ? `Se descartaron los ${discarded} medios encontrados por parecer publicidad o placeholders del reproductor.`
-          : "No quedó ningún medio válido tras el análisis."
+        discarded === 0
+          ? "No quedó ningún medio válido tras el análisis."
+          : unreachable === 0
+            ? `Se descartaron los ${discarded} medios encontrados por parecer publicidad o placeholders del reproductor.`
+            : unreachable === discarded
+              ? `Se encontraron ${discarded} medios, pero ninguno responde: el servidor del vídeo puede estar caído o el enlace haber caducado. Prueba de nuevo en unos minutos.`
+              : `Se descartaron ${discarded} medios: ${unreachable} no responden (servidor caído o enlace caducado) y el resto parecían publicidad o placeholders del reproductor.`
       );
     }
 

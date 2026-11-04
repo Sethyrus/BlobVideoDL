@@ -12,6 +12,9 @@ const PLACEHOLDER_HOST_RE =
 const MIN_MP4_BYTES = 2 * 1024 * 1024;
 const MASTER_M3U8_HINT_RE = /#EXT-X-STREAM-INF/i;
 const STREAM_INF_RESOLUTION_RE = /RESOLUTION=(\d+)x(\d+)/i;
+// Liveness checks hit the candidate's own CDN. A node that accepts the connection but never
+// answers (seen with a half-dead edge node) would otherwise stall the whole analysis.
+const REQUEST_TIMEOUT_MS = 10000;
 
 export interface AnalyzedCandidate {
   id: string;
@@ -31,6 +34,14 @@ export interface AnalyzedCandidate {
 export interface FilterOutcome {
   kept: AnalyzedCandidate[];
   discarded: number;
+  /** Subset of `discarded` dropped because the URL didn't answer (dead link / CDN down), not because it looked like junk. */
+  unreachable: number;
+}
+
+/** The caller's cancel signal, plus a per-request timeout. */
+function withTimeout(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 /**
@@ -46,6 +57,7 @@ export async function filterAndExpand(
   const signal = opts.signal;
   const expanded: AnalyzedCandidate[] = [];
   let discarded = 0;
+  let unreachable = 0;
 
   // A DASH manifest's own init/media segments (init-*.mp4, chunk-*.mp4) live under the
   // same directory and often get sniffed as standalone "mp4" candidates — they're never
@@ -72,6 +84,7 @@ export async function filterAndExpand(
         const { bytes, dead } = await probeBytes(candidate.mediaUrl, candidate.headers, signal);
         if (dead || (bytes !== null && bytes < MIN_MP4_BYTES)) {
           discarded++;
+          if (dead) unreachable++;
           return;
         }
         expanded.push(toAnalyzed(candidate, bytes));
@@ -84,6 +97,7 @@ export async function filterAndExpand(
         const manifest = await fetchManifest(candidate, signal);
         if (!manifest || !/<MPD[\s>]/i.test(manifest)) {
           discarded++;
+          if (!manifest) unreachable++;
           return;
         }
         expanded.push(toAnalyzed(candidate, null));
@@ -124,7 +138,7 @@ export async function filterAndExpand(
     return true;
   });
 
-  return { kept, discarded };
+  return { kept, discarded, unreachable };
 }
 
 export function sortForDisplay(candidates: AnalyzedCandidate[]): AnalyzedCandidate[] {
@@ -205,11 +219,12 @@ async function probeBytes(
   signal?: AbortSignal
 ): Promise<{ bytes: number | null; dead: boolean }> {
   let sawServerError = false;
+  const reqSignal = withTimeout(signal); // one budget for HEAD + range GET together
   try {
-    let res = await fetch(mediaUrl, { method: "HEAD", headers, signal });
+    let res = await fetch(mediaUrl, { method: "HEAD", headers, signal: reqSignal });
     if (!res.ok) {
       sawServerError = res.status >= 400;
-      res = await fetch(mediaUrl, { headers: { ...headers, Range: "bytes=0-0" }, signal });
+      res = await fetch(mediaUrl, { headers: { ...headers, Range: "bytes=0-0" }, signal: reqSignal });
       if (!res.ok) sawServerError = sawServerError && res.status >= 400;
     }
     const contentLength = res.headers.get("content-length");
@@ -236,7 +251,7 @@ function fetchManifest(
   candidate: MediaCandidate,
   signal?: AbortSignal
 ): Promise<string | null> {
-  return fetch(candidate.mediaUrl, { headers: candidate.headers, signal })
+  return fetch(candidate.mediaUrl, { headers: candidate.headers, signal: withTimeout(signal) })
     .then((res) => (res.ok ? res.text() : null))
     .catch(() => null);
 }
