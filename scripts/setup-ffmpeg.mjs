@@ -20,7 +20,8 @@
 // when the demuxer is forced explicitly). This only covers the dev environment
 // (`npm install` / `npm run dev`), not packaging: there's still no macOS target in
 // package.json's electron-builder config.
-import { existsSync, mkdirSync, rmSync, readdirSync, renameSync, copyFileSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, readdirSync, renameSync, lstatSync, readlinkSync, symlinkSync } from "node:fs";
+import { chmodSync } from "node:fs";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { execFileSync } from "node:child_process";
@@ -57,14 +58,14 @@ const TARGETS = {
 };
 
 // macOS: no hay un origen tipo BtbN con builds arm64 de confianza, así que en vez de
-// descargar un archivo copiamos los binarios de una instalación local de Homebrew.
+// descargar un archivo enlazamos (symlink) los binarios de una instalación local de Homebrew.
 // Tiene que ser `ffmpeg-full` (keg-only) y no el formula `ffmpeg` a secas: solo
 // `ffmpeg-full` pasa `--enable-libxml2` en su build, que es lo que registra el
 // demuxer DASH — sin él, cualquier candidato .mpd falla al abrirse.
 const DARWIN_BINS = ["ffmpeg", "ffprobe"];
 const DARWIN_BREW_FORMULA = "ffmpeg-full";
 
-async function setupDarwin(missing) {
+async function setupDarwin() {
   let brewPrefix;
   try {
     brewPrefix = execFileSync("brew", ["--prefix", DARWIN_BREW_FORMULA], { encoding: "utf8" }).trim();
@@ -77,7 +78,7 @@ async function setupDarwin(missing) {
   }
 
   mkdirSync(VENDOR_DIR, { recursive: true });
-  for (const binName of missing) {
+  for (const binName of DARWIN_BINS) {
     const sourceBin = path.join(brewPrefix, "bin", binName);
     if (!existsSync(sourceBin)) {
       // `brew --prefix <formula>` succeeds even if the formula was never installed (it just
@@ -88,20 +89,44 @@ async function setupDarwin(missing) {
       );
     }
     const binPath = path.join(VENDOR_DIR, binName);
-    copyFileSync(sourceBin, binPath);
-    chmodSync(binPath, 0o755);
-    console.log(`[setup-ffmpeg] listo: ${binPath}`);
+    // A *symlink* to Homebrew's stable prefix (/opt/homebrew/opt/ffmpeg-full/bin/...), not a
+    // copy: the Homebrew binaries are dynamically linked against the versioned Cellar folder
+    // (…/ffmpeg-full/9.0.1_1/lib), so a copy stops launching ("Library not loaded") as soon as
+    // `brew upgrade` removes that version. The opt/ prefix always points at the current one.
+    rmSync(binPath, { force: true });
+    symlinkSync(sourceBin, binPath);
+    console.log(`[setup-ffmpeg] listo: ${binPath} -> ${sourceBin}`);
+  }
+}
+
+/** True when vendor/ffmpeg/<bin> is a symlink to Homebrew's ffmpeg-full that still resolves. */
+function isHealthyBrewLink(binName) {
+  const binPath = path.join(VENDOR_DIR, binName);
+  try {
+    if (!lstatSync(binPath).isSymbolicLink()) return false;
+    return existsSync(binPath) && readlinkSync(binPath).includes(DARWIN_BREW_FORMULA);
+  } catch {
+    return false;
   }
 }
 
 async function main() {
   if (process.platform === "darwin") {
-    const missing = DARWIN_BINS.filter((binName) => !existsSync(path.join(VENDOR_DIR, binName)));
-    if (missing.length === 0) {
-      console.log(`[setup-ffmpeg] ya presente en ${VENDOR_DIR}, nada que hacer.`);
+    if (DARWIN_BINS.every(isHealthyBrewLink)) {
+      console.log(`[setup-ffmpeg] ya enlazado en ${VENDOR_DIR}, nada que hacer.`);
       return;
     }
-    await setupDarwin(missing);
+    try {
+      await setupDarwin();
+    } catch (err) {
+      // Someone who dropped their own binaries into vendor/ffmpeg (as the error suggests)
+      // shouldn't have `npm install` fail just because Homebrew isn't around.
+      if (DARWIN_BINS.every((binName) => existsSync(path.join(VENDOR_DIR, binName)))) {
+        console.warn(`[setup-ffmpeg] aviso: ${err.message}\n[setup-ffmpeg] se conservan los binarios existentes en ${VENDOR_DIR}.`);
+        return;
+      }
+      throw err;
+    }
     return;
   }
 
