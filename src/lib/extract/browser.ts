@@ -12,6 +12,7 @@ import {
   createCollector,
   defaultHeadersFor,
   kindOf,
+  manifestKindFromMime,
   makeAbortError,
   mergeCandidates,
   urlsFromBody,
@@ -215,6 +216,11 @@ function collectNetworkCandidates(
         kind: kindOf(url),
         source: "network",
       });
+      return;
+    }
+    const manifestKind = manifestKindFromMime(res.headers()["content-type"]);
+    if (manifestKind) {
+      collector.add({ mediaUrl: url, headers: defaultHeadersFor(pageUrl), kind: manifestKind, source: "network" });
       return;
     }
     void sniffResponseBody(res).then((urls) => {

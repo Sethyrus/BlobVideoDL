@@ -14,7 +14,9 @@ import {
   defaultHeadersFor,
   kindOf,
   makeAbortError,
+  manifestKindFromMime,
   mergeCandidates,
+  traceNetwork,
   urlsFromBody,
   type ExtractionResult,
   type MediaCandidate,
@@ -268,6 +270,10 @@ export async function extractWithCdp(
         const { requestId, response, type } = ev.params;
         const url: string = response.url;
         const key = `${sid}:${requestId}`;
+        if (process.env.BLOBDL_TRACE) {
+          const len = headerValue(response.headers, "content-length") ?? "?";
+          traceNetwork(`${type ?? "-"} ${response.status} ${response.mimeType ?? "-"} ${len}B ${MEDIA_URL_RE.test(url) ? "[MATCH] " : ""}${url}`);
+        }
         if (MEDIA_URL_RE.test(url)) {
           collector.add({
             mediaUrl: url,
@@ -278,6 +284,11 @@ export async function extractWithCdp(
           return;
         }
         const contentType = headerValue(response.headers, "content-type") ?? response.mimeType ?? "";
+        const manifestKind = manifestKindFromMime(contentType);
+        if (manifestKind) {
+          collector.add({ mediaUrl: url, headers: headersForMedia(requestHeaders.get(key)), kind: manifestKind, source: "network" });
+          return;
+        }
         if (SNIFFABLE_CONTENT_TYPE_RE.test(contentType)) bodyWanted.set(key, "body");
         else if (type === "Document" && /text\/html/i.test(contentType)) bodyWanted.set(key, "html");
         return;

@@ -71,6 +71,9 @@ export function startFixtureServer({ port = DEFAULT_PORT } = {}) {
 
   const pages = {
     hls: `<video></video><script>fetch("/v/hls/video.m3u8")</script>`,
+    // What hls.js-style players on some CDNs do: the master and media playlists live at URLs with
+    // no extension (only Content-Type says "playlist") and the segments have none either.
+    noext: `<video></video><script>fetch("/play/MASTER/abc/tok").then(()=>fetch("/play/HD/abc/tok"))</script>`,
     master: `<video></video><script>fetch("/v/master.m3u8")</script>`,
     mp4: `<video></video><script>fetch("/v/clip.mp4",{headers:{Range:"bytes=0-1"}})</script>`,
     dash: `<video></video><script>fetch("/v/dash/manifest.mpd")</script>`,
@@ -100,6 +103,21 @@ export function startFixtureServer({ port = DEFAULT_PORT } = {}) {
       return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ placeholder: "https://example.com/video.mp4" }));
     }
     if (url.pathname === "/blank.mp4") return res.writeHead(200, { "content-type": "video/mp4" }).end(Buffer.alloc(1500));
+
+    if (url.pathname.startsWith("/play/") || url.pathname.startsWith("/buffer/")) {
+      const hls = path.join(root, "v", "hls");
+      if (url.pathname.startsWith("/play/MASTER/")) {
+        return res.writeHead(200, { "content-type": "audio/mpegurl" })
+          .end("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=320x240\n/play/HD/abc/tok\n");
+      }
+      if (url.pathname.startsWith("/play/HD/")) {
+        const playlist = readFileSync(path.join(hls, "video.m3u8"), "utf8").replace(/seg(\d+)\.ts/g, "/buffer/HD/seg$1");
+        return res.writeHead(200, { "content-type": "audio/mpegurl" }).end(playlist);
+      }
+      const seg = path.join(hls, `${url.pathname.split("/").pop()}.ts`);
+      if (!existsSync(seg)) return res.writeHead(404).end();
+      return res.writeHead(200, { "content-type": "application/octet-stream" }).end(readFileSync(seg));
+    }
 
     // Static media, optionally behind a numbered-node scenario (/n/<scenario>/v/...)
     let rel = url.pathname;

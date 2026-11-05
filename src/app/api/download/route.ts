@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { mkdtemp, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { downloadToMp4 } from "@/lib/extract/ffmpeg";
+import { downloadToMp4, type MediaKind } from "@/lib/extract/ffmpeg";
 import { filenameFor, uniqueFileName } from "@/lib/filename";
 import { createJob, getJob, updateJob, registerAbortController, scheduleOrphanCleanup } from "@/lib/jobs";
 import type { JobCandidate } from "@/lib/jobs";
@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
   const jobId = crypto.randomUUID();
   createJob(jobId, "download");
   updateJob(jobId, { sourceUrl, sourceCandidate: candidate });
-  runJob(jobId, mediaUrl, headers, outputDir, preferredName);
+  runJob(jobId, mediaUrl, headers, outputDir, preferredName, candidate?.kind);
 
   return Response.json({ jobId }, { status: 202 });
 }
@@ -63,7 +63,8 @@ async function runJob(
   mediaUrl: string,
   headers: Record<string, string>,
   outputDir: string | null,
-  preferredName?: string
+  preferredName?: string,
+  kind?: MediaKind
 ) {
   const controller = new AbortController();
   registerAbortController(jobId, controller);
@@ -112,7 +113,7 @@ async function runJob(
       (progress) => {
         updateJob(jobId, { status: "downloading", message: progress.message, percent: progress.percent });
       },
-      { signal: controller.signal }
+      { signal: controller.signal, kind }
     );
 
     if (outputDir) {

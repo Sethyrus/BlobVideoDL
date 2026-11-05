@@ -138,8 +138,8 @@ async function runAnalyzeJob(
         if (signal.aborted) throw makeAbortError();
         const candidate = kept[nextIndex++];
         const [meta, thumbnail] = await Promise.all([
-          probeMedia(candidate.mediaUrl, candidate.headers, { signal }),
-          makeThumbnail(candidate.mediaUrl, candidate.headers, { signal }),
+          probeMedia(candidate.mediaUrl, candidate.headers, { signal, kind: candidate.kind }),
+          makeThumbnail(candidate.mediaUrl, candidate.headers, { signal, kind: candidate.kind }),
         ]);
         candidate.width = meta.width ?? candidate.width;
         candidate.height = meta.height ?? candidate.height;

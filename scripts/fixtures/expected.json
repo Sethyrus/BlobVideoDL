@@ -1,6 +1,7 @@
 {
   "hls":        ["hls /v/hls/video.m3u8 320x240"],
   "master":     ["hls /v/hls/video.m3u8 320x240", "hls /v/hls/video.m3u8?q=hi 320x240"],
+  "noext":      ["hls /play/HD/abc/tok 320x240"],
   "mp4":        ["mp4 /v/clip.mp4 640x360"],
   "dash":       ["dash /v/dash/manifest.mpd 640x360"],
   "jsonbody":   ["hls /v/hls/video.m3u8?token=abc 320x240"],

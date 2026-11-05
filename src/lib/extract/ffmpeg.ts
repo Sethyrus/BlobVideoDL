@@ -38,6 +38,18 @@ export function buildHeaderLines(headers: Record<string, string>): string {
 
 const NETWORK_IDLE_TIMEOUT_US = "30000000"; // 30s without any data
 
+export type MediaKind = "hls" | "mp4" | "dash";
+
+/**
+ * Whether the input is an HLS playlist. The candidate's `kind` is authoritative when known: a
+ * manifest URL doesn't have to end in .m3u8 (`/play/HD/<id>/<token>` served as audio/mpegurl),
+ * and the HLS-only flags / `aac_adtstoasc` below must still apply to it. Only without a kind
+ * do we fall back to guessing from the URL.
+ */
+function isHlsInput(mediaUrl: string, kind?: MediaKind): boolean {
+  return kind ? kind === "hls" : /\.m3u8(\?|$)/i.test(mediaUrl);
+}
+
 /**
  * Input-side flags shared by every ffmpeg/ffprobe invocation that opens a remote
  * media URL. The protocol whitelist keeps AES-128 key fetches working if a stream
@@ -47,13 +59,13 @@ const NETWORK_IDLE_TIMEOUT_US = "30000000"; // 30s without any data
  * non-HLS input (e.g. a DASH `.mpd`) makes ffmpeg abort with "Option not found"
  * since the demuxer it actually opens has no such option.
  */
-export function networkInputFlags(mediaUrl: string): string[] {
+export function networkInputFlags(mediaUrl: string, kind?: MediaKind): string[] {
   // -rw_timeout (µs, a protocol AVOption valid for HLS, DASH and plain http/https alike):
   // without it ffmpeg waits forever on a CDN node that accepts the connection but never
   // answers, and the UI sits at "Preparando la descarga" indefinitely. It's a per-read
   // inactivity limit, not a total one, so long downloads that keep flowing are unaffected.
   const flags = ["-protocol_whitelist", "file,http,https,tcp,tls,crypto", "-rw_timeout", NETWORK_IDLE_TIMEOUT_US];
-  if (/\.m3u8(\?|$)/i.test(mediaUrl)) {
+  if (isHlsInput(mediaUrl, kind)) {
     flags.push("-allowed_extensions", "ALL", "-extension_picky", "0");
   }
   return flags;
@@ -126,12 +138,12 @@ export function downloadToMp4(
   headers: Record<string, string>,
   outPath: string,
   onProgress?: (progress: DownloadProgress) => void,
-  opts: { signal?: AbortSignal } = {}
+  opts: { signal?: AbortSignal; kind?: MediaKind } = {}
 ): Promise<void> {
-  const isHls = /\.m3u8(\?|$)/i.test(mediaUrl);
+  const isHls = isHlsInput(mediaUrl, opts.kind);
   const signal = opts.signal;
 
-  const args = ["-headers", buildHeaderLines(headers), ...networkInputFlags(mediaUrl), "-i", mediaUrl, "-c", "copy"];
+  const args = ["-headers", buildHeaderLines(headers), ...networkInputFlags(mediaUrl, opts.kind), "-i", mediaUrl, "-c", "copy"];
   if (isHls) args.push("-bsf:a", "aac_adtstoasc");
   args.push("-movflags", "+faststart", "-progress", "pipe:1", "-nostats", "-y", outPath);
 

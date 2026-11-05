@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { buildHeaderLines, ffprobeBinaryPath, ffmpegBinaryPath, networkInputFlags } from "./ffmpeg";
+import { buildHeaderLines, ffprobeBinaryPath, ffmpegBinaryPath, networkInputFlags, type MediaKind } from "./ffmpeg";
 
 const PROBE_TIMEOUT_MS = 20000;
 // Kept short on purpose: a thumbnail is a nicety, and on a slow CDN node it would otherwise
@@ -16,7 +16,7 @@ const THUMBNAIL_SEEK_SECONDS = 2;
 export async function probeMedia(
   mediaUrl: string,
   headers: Record<string, string>,
-  opts: { signal?: AbortSignal } = {}
+  opts: { signal?: AbortSignal; kind?: MediaKind } = {}
 ): Promise<{ width: number | null; height: number | null; durationSeconds: number | null }> {
   const ffprobePath = ffprobeBinaryPath();
   if (!existsSync(ffprobePath)) {
@@ -29,7 +29,7 @@ export async function probeMedia(
     "-show_format",
     "-show_streams",
     "-headers", buildHeaderLines(headers),
-    ...networkInputFlags(mediaUrl),
+    ...networkInputFlags(mediaUrl, opts.kind),
     mediaUrl,
   ];
 
@@ -63,7 +63,7 @@ export async function probeMedia(
 export async function makeThumbnail(
   mediaUrl: string,
   headers: Record<string, string>,
-  opts: { signal?: AbortSignal } = {}
+  opts: { signal?: AbortSignal; kind?: MediaKind } = {}
 ): Promise<string | null> {
   const ffmpegPath = ffmpegBinaryPath();
   if (!existsSync(ffmpegPath)) return null;
@@ -71,7 +71,7 @@ export async function makeThumbnail(
   const args = [
     "-v", "quiet",
     "-headers", buildHeaderLines(headers),
-    ...networkInputFlags(mediaUrl),
+    ...networkInputFlags(mediaUrl, opts.kind),
     "-ss", String(THUMBNAIL_SEEK_SECONDS),
     "-i", mediaUrl,
     "-frames:v", "1",

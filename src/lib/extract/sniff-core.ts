@@ -4,6 +4,8 @@
 //   - cdp-sniffer.ts (a raw, Network-only CDP client; used for manual mode)
 // so a candidate looks the same no matter which engine found it.
 
+import { appendFileSync } from "node:fs";
+
 export const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
 
@@ -59,6 +61,22 @@ export function cleanPageTitle(title: string | undefined | null): string | undef
   return t.slice(0, 300);
 }
 
+/**
+ * Debugging aid, off by default: with `BLOBDL_TRACE=<file>` the CDP engine appends one line per
+ * network response (type, status, mime, size, URL) to that file, so you can see what a page that
+ * "plays but isn't detected" actually requests. The file is wherever you point it — outside the
+ * repo — because the URLs in it are real ones.
+ */
+export function traceNetwork(line: string): void {
+  const file = process.env.BLOBDL_TRACE;
+  if (!file) return;
+  try {
+    appendFileSync(file, `${new Date().toISOString().slice(11, 23)} ${line}\n`);
+  } catch {
+    // tracing must never break an analysis
+  }
+}
+
 export function makeAbortError(): Error {
   const err = new Error("Extracción cancelada.");
   err.name = "AbortError";
@@ -74,6 +92,19 @@ export function mergeCandidates(a: MediaCandidate[], b: MediaCandidate[]): Media
     merged.push(c);
   }
   return merged;
+}
+
+// Manifests whose URL carries no extension (`/play/HD/<id>/<token>`) still announce what they
+// are in Content-Type — hls.js/dash.js players commonly request them that way.
+const HLS_MIME_RE = /^(?:application\/(?:vnd\.apple\.mpegurl|x-mpegurl|mpegurl)|audio\/(?:x-)?mpegurl)\b/i;
+const DASH_MIME_RE = /^application\/dash\+xml\b/i;
+
+/** The manifest kind a response's Content-Type declares, or null for anything else. */
+export function manifestKindFromMime(contentType: string | undefined | null): "hls" | "dash" | null {
+  const type = (contentType ?? "").trim();
+  if (HLS_MIME_RE.test(type)) return "hls";
+  if (DASH_MIME_RE.test(type)) return "dash";
+  return null;
 }
 
 export function kindOf(mediaUrl: string): "hls" | "mp4" | "dash" {
