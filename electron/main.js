@@ -127,10 +127,13 @@ function createWindow(url) {
     minHeight: 520,
     // Matches the app's --bg token so there is no white flash before the page paints.
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#1e1e20" : "#f6f6f7",
-    // A packaged app already gets its window/taskbar icon from the .exe itself
-    // (see build.win.icon in package.json) — this only matters for `electron:dev`,
-    // which runs the unpackaged electron.exe and would otherwise show its default icon.
-    icon: path.join(PROJECT_ROOT, "build", "icon.ico"),
+    // Windows gets its taskbar icon from the .exe itself, but a Linux AppImage launched
+    // without desktop integration has no .desktop entry for KDE to read, so the window
+    // must carry its own icon or Wayland falls back to its generic placeholder.
+    icon:
+      process.platform === "win32"
+        ? path.join(PROJECT_ROOT, "build", "icon.ico")
+        : path.join(PROJECT_ROOT, "build", "icons", "512x512.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,

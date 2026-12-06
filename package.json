@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "main": "electron/main.js",
+  "desktopName": "com.blobdl.app.desktop",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -46,6 +47,12 @@
       "output": "release"
     },
     "asar": false,
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
+    "appImage": {
+      "compression": "zstd"
+    },
     "afterPack": "scripts/after-pack.cjs",
     "compression": "maximum",
     "electronLanguages": [
@@ -55,6 +62,8 @@
     "files": [
       "electron/**",
       "package.json",
+      "build/icon.ico",
+      "build/icons/**",
       "!node_modules/**/*"
     ],
     "extraResources": [
@@ -83,6 +92,7 @@
       "synopsis": "Descarga vídeos servidos por blob:/MediaSource",
       "description": "Descarga y remuxea vídeos que se reproducen mediante una URL blob: (hls.js, JWPlayer…), observando la red de la página en un navegador real.",
       "icon": "build/icons",
+      "syncDesktopName": true,
       "executableName": "blob-video-dl"
     },
     "nsis": {
