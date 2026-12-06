@@ -9,7 +9,8 @@ export function EmptyState() {
         Pega arriba el enlace de la página donde se reproduce. Buscaremos los vídeos disponibles y podrás elegir la
         calidad.
       </p>
-      <p>Si la página pide una verificación o hay que pulsar reproducir, activa el modo manual.</p>
+      <p>Si la página pide una verificación o el modo automático no funciona, activa el modo manual y reproduce el
+        vídeo, debería detectarse automáticamente.</p>
     </div>
   );
 }
