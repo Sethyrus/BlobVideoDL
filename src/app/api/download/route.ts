@@ -6,7 +6,7 @@ import path from "node:path";
 import { downloadToMp4, type MediaKind } from "@/lib/extract/ffmpeg";
 import { filenameFor, uniqueFileName } from "@/lib/filename";
 import { createJob, getJob, updateJob, registerAbortController, scheduleOrphanCleanup } from "@/lib/jobs";
-import type { JobCandidate } from "@/lib/jobs";
+import { isMediaKind, parseHeaders, type MediaCandidate } from "@/lib/contracts";
 
 export const runtime = "nodejs";
 export const maxDuration = 3600;
@@ -24,18 +24,16 @@ export async function POST(req: NextRequest) {
   // Display-only: lets a reloaded/second-tab downloads screen show a real card
   // (thumbnail, resolution, source) instead of a bare progress bar (see /api/jobs).
   const sourceUrl = typeof body?.sourceUrl === "string" && body.sourceUrl.trim() ? body.sourceUrl.trim() : undefined;
-  const candidate: JobCandidate | undefined =
-    body?.candidate && typeof body.candidate === "object" ? (body.candidate as JobCandidate) : undefined;
+  const candidate: MediaCandidate | undefined =
+    body?.candidate && typeof body.candidate === "object" ? (body.candidate as MediaCandidate) : undefined;
+  // `kind` is a first-class field: it's what makes ffmpeg's HLS-only flags apply to a
+  // manifest whose URL has no `.m3u8` extension. `candidate.kind` is only a fallback for
+  // older clients; `candidate` itself stays display-only (see /api/jobs).
+  const candidateKind = candidate && isMediaKind(candidate.kind) ? candidate.kind : undefined;
+  const kind = isMediaKind(body?.kind) ? body.kind : candidateKind;
   // Optional name the user chose (usually the page title); sanitized by filenameFor.
   const preferredName = typeof body?.fileName === "string" && body.fileName.trim() ? body.fileName : undefined;
-  const headers =
-    body?.headers && typeof body.headers === "object" && !Array.isArray(body.headers)
-      ? Object.fromEntries(
-          Object.entries(body.headers).filter(
-            (entry): entry is [string, string] => typeof entry[1] === "string"
-          )
-        )
-      : {};
+  const headers = parseHeaders(body?.headers);
 
   if (!mediaUrl) {
     return Response.json({ error: 'Falta el campo "url".' }, { status: 400 });
@@ -53,7 +51,7 @@ export async function POST(req: NextRequest) {
   const jobId = crypto.randomUUID();
   createJob(jobId, "download");
   updateJob(jobId, { sourceUrl, sourceCandidate: candidate });
-  runJob(jobId, mediaUrl, headers, outputDir, preferredName, candidate?.kind);
+  runJob(jobId, mediaUrl, headers, outputDir, preferredName, kind);
 
   return Response.json({ jobId }, { status: 202 });
 }

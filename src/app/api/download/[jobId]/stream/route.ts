@@ -1,4 +1,5 @@
 import { getJob, cancelJob, addWatcher, removeWatcher } from "@/lib/jobs";
+import type { StreamEvent } from "@/lib/contracts";
 
 const TERMINAL_STATUSES = new Set(["done", "error", "cancelled"]);
 
@@ -37,14 +38,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ jobId: s
         }
       };
 
-      const send = (data: unknown) => {
+      const send = (data: StreamEvent) => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
       };
 
       const interval = setInterval(() => {
         const job = getJob(jobId);
         if (!job) {
-          send({ status: "error", message: "Trabajo no encontrado.", error: "not_found" });
+          send({ status: "error", message: "Trabajo no encontrado.", percent: null, error: "not_found" });
           close();
           return;
         }

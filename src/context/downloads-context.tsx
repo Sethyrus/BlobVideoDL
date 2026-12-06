@@ -4,24 +4,9 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { useSettings } from "@/context/settings-context";
 import { isPersistable, loadHistory, saveHistory } from "@/lib/history";
 import { errorDetailOf, watchJob } from "@/lib/watch-job";
-import type { DownloadEntry, DownloadStatus, MediaCandidate } from "@/lib/types";
+import type { DownloadEntry, DownloadStatus, JobSummary, MediaCandidate } from "@/lib/types";
 
 export type { DownloadEntry, DownloadStatus, MediaCandidate } from "@/lib/types";
-
-interface JobSummary {
-  id: string;
-  kind: "analyze" | "download";
-  status: string;
-  message: string;
-  percent: number | null;
-  createdAt: number;
-  savedPath?: string;
-  fileName?: string;
-  error?: string;
-  errorDetail?: string;
-  sourceUrl?: string;
-  candidate?: MediaCandidate;
-}
 
 const TERMINAL_STATUSES = new Set<DownloadStatus>(["done", "error", "cancelled"]);
 
@@ -99,7 +84,10 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         setDownloads((prev) => {
           const known = new Set(prev.map((d) => d.jobId).filter((id): id is string => id !== null));
           const reconstructed: DownloadEntry[] = jobs
-            .filter((job) => !known.has(job.id) && job.candidate)
+            .filter(
+              (job): job is JobSummary & { candidate: MediaCandidate } =>
+                !known.has(job.id) && job.candidate !== undefined
+            )
             .map((job) => {
               const status = (TERMINAL_STATUSES.has(job.status as DownloadStatus)
                 ? job.status
@@ -107,8 +95,8 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
               return {
                 id: crypto.randomUUID(),
                 jobId: job.id,
-                candidate: job.candidate as MediaCandidate,
-                sourceUrl: job.sourceUrl ?? (job.candidate as MediaCandidate).mediaUrl,
+                candidate: job.candidate,
+                sourceUrl: job.sourceUrl ?? job.candidate.mediaUrl,
                 status,
                 message: status === "done" ? "Completada" : status === "cancelled" ? "Descarga cancelada." : job.message,
                 percent: job.percent,
@@ -200,6 +188,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           url: entry.candidate.mediaUrl,
+          kind: entry.candidate.kind,
           headers: entry.candidate.headers,
           outputDir,
           sourceUrl: entry.sourceUrl,

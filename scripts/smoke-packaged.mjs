@@ -124,7 +124,7 @@ try {
   console.log(`analyze OK: ${cand.mediaUrl} (${cand.width}x${cand.height})`);
 
   // 4. Download straight into a folder (the Electron "direct-save" mode).
-  const dl = await post("/api/download", { url: cand.mediaUrl, headers: cand.headers, outputDir: outDir });
+  const dl = await post("/api/download", { url: cand.mediaUrl, kind: cand.kind, headers: cand.headers, outputDir: outDir });
   const downloaded = await waitJob(dl.jobId, 90000);
   if (downloaded.status !== "done") fail(`descarga terminó en "${downloaded.status}": ${downloaded.error}`);
   const files = existsSync(outDir) ? readdirSync(outDir) : [];

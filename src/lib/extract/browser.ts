@@ -17,13 +17,15 @@ import {
   mergeCandidates,
   urlsFromBody,
   type ExtractionResult,
-  type MediaCandidate,
 } from "./sniff-core";
 
-export type { MediaCandidate } from "./sniff-core";
+import type { SniffEngine, SniffedMedia } from "../contracts";
 
-/** Which engine drives the browser: Playwright (full-featured, but its CDP use is detectable) or the minimal Network-only CDP client. */
-export type SniffEngine = "playwright" | "cdp";
+/**
+ * Which engine drives the browser: Playwright (full-featured, but its CDP use is
+ * detectable) or the minimal Network-only CDP client.
+ */
+export type { SniffEngine, SniffedMedia };
 
 
 // Some players only start (and expose the stream) after a user gesture on a
@@ -203,7 +205,7 @@ function collectNetworkCandidates(
   pageUrl: string,
   timeoutMs: number,
   opts: { signal?: AbortSignal; graceMs?: number } = {}
-): { done: Promise<MediaCandidate[]>; hasNetworkFind: () => boolean; finishNow: () => void } {
+): { done: Promise<SniffedMedia[]>; hasNetworkFind: () => boolean; finishNow: () => void } {
   const collector = createCollector(timeoutMs, opts);
 
   page.on("response", (res) => {
@@ -292,7 +294,7 @@ async function sniffResponseBody(res: Response): Promise<string[]> {
  * scripts. Last resort when the network sniffer finds nothing because the site's
  * player failed to start on its own.
  */
-async function extractFromFrames(page: Page, pageUrl: string): Promise<MediaCandidate[]> {
+async function extractFromFrames(page: Page, pageUrl: string): Promise<SniffedMedia[]> {
   const htmls: string[] = [];
   for (const frame of page.frames()) {
     const html = await frame.content().catch(() => null);

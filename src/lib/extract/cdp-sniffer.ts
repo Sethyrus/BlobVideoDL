@@ -19,8 +19,9 @@ import {
   traceNetwork,
   urlsFromBody,
   type ExtractionResult,
-  type MediaCandidate,
 } from "./sniff-core";
+
+import type { SniffedMedia } from "../contracts";
 
 /**
  * A second sniffing engine that drives the browser through the DevTools protocol by hand,
@@ -211,7 +212,7 @@ export async function extractWithCdp(
     child.once("exit", () => collector.finishNow()); // the user closed the window
 
     const cdp = client;
-    const htmlCandidates: MediaCandidate[] = [];
+    const htmlCandidates: SniffedMedia[] = [];
     const sessions = new Set<string>();
     let mainSession: string | null = null;
     let mainTargetId: string | null = null;

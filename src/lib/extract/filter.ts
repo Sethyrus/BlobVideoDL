@@ -1,4 +1,4 @@
-import type { MediaCandidate } from "./browser";
+import type { MediaKind, SniffedMedia } from "../contracts";
 
 // Player libraries ship placeholder media baked into their own bundles (e.g. Plyr's
 // blank.mp4) and ad networks load tiny real videos. These patterns plus a minimum
@@ -20,8 +20,8 @@ export interface AnalyzedCandidate {
   id: string;
   mediaUrl: string;
   headers: Record<string, string>;
-  kind: "hls" | "mp4" | "dash";
-  source: MediaCandidate["source"];
+  kind: MediaKind;
+  source: SniffedMedia["source"];
   /** Total size in bytes when the server reports it; null otherwise. */
   bytes: number | null;
   width: number | null;
@@ -51,7 +51,7 @@ function withTimeout(signal?: AbortSignal): AbortSignal {
  * from the manifest; weight/duration enrichment via ffprobe happens separately.
  */
 export async function filterAndExpand(
-  candidates: MediaCandidate[],
+  candidates: SniffedMedia[],
   opts: { signal?: AbortSignal } = {}
 ): Promise<FilterOutcome> {
   const signal = opts.signal;
@@ -151,7 +151,7 @@ export function sortForDisplay(candidates: AnalyzedCandidate[]): AnalyzedCandida
   });
 }
 
-function toAnalyzed(candidate: MediaCandidate, bytes: number | null): AnalyzedCandidate {
+function toAnalyzed(candidate: SniffedMedia, bytes: number | null): AnalyzedCandidate {
   return {
     id: "",
     mediaUrl: candidate.mediaUrl,
@@ -166,7 +166,7 @@ function toAnalyzed(candidate: MediaCandidate, bytes: number | null): AnalyzedCa
   };
 }
 
-function isPatternJunk(candidate: MediaCandidate): boolean {
+function isPatternJunk(candidate: SniffedMedia): boolean {
   try {
     const url = new URL(candidate.mediaUrl);
     return (
@@ -248,7 +248,7 @@ interface MasterVariant {
 }
 
 function fetchManifest(
-  candidate: MediaCandidate,
+  candidate: SniffedMedia,
   signal?: AbortSignal
 ): Promise<string | null> {
   return fetch(candidate.mediaUrl, { headers: candidate.headers, signal: withTimeout(signal) })

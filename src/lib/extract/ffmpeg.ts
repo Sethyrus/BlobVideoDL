@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import type { MediaKind } from "../contracts";
 
 // The npm ffmpeg-static / @ffmpeg-installer packages bundle old static builds
 // (johnvansickle.com, gnutls) that segfault on any network input under this
@@ -38,7 +39,7 @@ export function buildHeaderLines(headers: Record<string, string>): string {
 
 const NETWORK_IDLE_TIMEOUT_US = "30000000"; // 30s without any data
 
-export type MediaKind = "hls" | "mp4" | "dash";
+export type { MediaKind };
 
 /**
  * Whether the input is an HLS playlist. The candidate's `kind` is authoritative when known: a

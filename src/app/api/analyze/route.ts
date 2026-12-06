@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import crypto from "node:crypto";
 import { createJob, deleteJob, registerAbortController, updateJob } from "@/lib/jobs";
 import type { JobCandidate } from "@/lib/jobs";
+import { isSniffEngine } from "@/lib/contracts";
 import { extractMediaCandidates } from "@/lib/extract/browser";
 import { filterAndExpand, sortForDisplay } from "@/lib/extract/filter";
 import { pickBestNodes } from "@/lib/extract/mirrors";
@@ -30,7 +31,7 @@ export async function POST(req: NextRequest) {
   const userAgent = typeof body?.userAgent === "string" ? body.userAgent.trim() || undefined : undefined;
   // Optional override of the sniffing engine (default: Playwright for unattended runs, the
   // Network-only CDP engine for manual mode). Not exposed in the UI — for testing/diagnosis.
-  const engine = body?.engine === "playwright" || body?.engine === "cdp" ? body.engine : undefined;
+  const engine = isSniffEngine(body?.engine) ? body.engine : undefined;
 
   if (!pageUrl) {
     return Response.json({ error: 'Falta el campo "url".' }, { status: 400 });

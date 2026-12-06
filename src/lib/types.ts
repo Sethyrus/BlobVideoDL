@@ -1,16 +1,8 @@
 /** Types shared by the client contexts and components. */
 
-export interface MediaCandidate {
-  id: string;
-  mediaUrl: string;
-  headers: Record<string, string>;
-  kind: "hls" | "mp4" | "dash";
-  bytes: number | null;
-  width: number | null;
-  height: number | null;
-  durationSeconds: number | null;
-  thumbnailDataUrl: string | null;
-}
+import type { MediaCandidate } from "./contracts";
+
+export type { JobSummary, MediaCandidate, StreamEvent } from "./contracts";
 
 export type DownloadStatus = "queued" | "downloading" | "done" | "error" | "cancelled";
 
@@ -29,18 +21,4 @@ export interface DownloadEntry {
   errorDetail?: string;
   /** Epoch ms when it reached a terminal status; used to order the finished list. */
   finishedAt?: number;
-}
-
-/** One SSE frame from `GET /api/download/[jobId]/stream`. */
-export interface StreamEvent {
-  status: string;
-  message: string;
-  percent: number | null;
-  error?: string;
-  errorDetail?: string;
-  savedPath?: string;
-  fileName?: string;
-  candidates?: MediaCandidate[];
-  discardedCount?: number;
-  pageTitle?: string;
 }

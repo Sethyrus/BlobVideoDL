@@ -1,19 +1,9 @@
-export type JobStatus = "opening" | "extracting" | "downloading" | "done" | "cancelled" | "error";
+import type { JobKind, JobStatus, MediaCandidate } from "./contracts";
 
-export type JobKind = "analyze" | "download";
+export type { JobKind, JobStatus } from "./contracts";
 
-/** Shape of one selectable media in an analyze job's result (see api/analyze). */
-export interface JobCandidate {
-  id: string;
-  mediaUrl: string;
-  headers: Record<string, string>;
-  kind: "hls" | "mp4" | "dash";
-  bytes: number | null;
-  width: number | null;
-  height: number | null;
-  durationSeconds: number | null;
-  thumbnailDataUrl: string | null;
-}
+/** Same wire shape as MediaCandidate; the alias keeps job code reading naturally. */
+export type JobCandidate = MediaCandidate;
 
 export interface Job {
   id: string;

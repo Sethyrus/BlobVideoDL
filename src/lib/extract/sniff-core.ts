@@ -5,6 +5,7 @@
 // so a candidate looks the same no matter which engine found it.
 
 import { appendFileSync } from "node:fs";
+import type { MediaKind, SniffedMedia } from "../contracts";
 
 export const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
@@ -41,16 +42,9 @@ const MIN_COLLECT_MS = 12000;
 // meant for the unattended flow.
 export const INTERACTIVE_GRACE_MS = 60000;
 
-export interface MediaCandidate {
-  mediaUrl: string;
-  headers: Record<string, string>;
-  kind: "hls" | "mp4" | "dash";
-  source: "network" | "body" | "page";
-}
-
 /** What an engine hands back: the raw candidates plus the page's title, when it had one. */
 export interface ExtractionResult {
-  candidates: MediaCandidate[];
+  candidates: SniffedMedia[];
   pageTitle?: string;
 }
 
@@ -83,7 +77,7 @@ export function makeAbortError(): Error {
   return err;
 }
 
-export function mergeCandidates(a: MediaCandidate[], b: MediaCandidate[]): MediaCandidate[] {
+export function mergeCandidates(a: SniffedMedia[], b: SniffedMedia[]): SniffedMedia[] {
   const seen = new Set(a.map((c) => c.mediaUrl));
   const merged = [...a];
   for (const c of b) {
@@ -107,7 +101,7 @@ export function manifestKindFromMime(contentType: string | undefined | null): "h
   return null;
 }
 
-export function kindOf(mediaUrl: string): "hls" | "mp4" | "dash" {
+export function kindOf(mediaUrl: string): MediaKind {
   if (/\.m3u8(\?|$)/i.test(mediaUrl)) return "hls";
   if (/\.mpd(\?|$)/i.test(mediaUrl)) return "dash";
   return "mp4";
@@ -131,8 +125,8 @@ export function urlsFromBody(body: string): string[] {
 export function candidatesFromHtmls(
   htmls: string[],
   headers: Record<string, string>
-): MediaCandidate[] {
-  const candidates: MediaCandidate[] = [];
+): SniffedMedia[] {
+  const candidates: SniffedMedia[] = [];
   const push = (mediaUrl: string) => {
     if (candidates.some((c) => c.mediaUrl === mediaUrl)) return;
     candidates.push({ mediaUrl, headers: { ...headers }, kind: kindOf(mediaUrl), source: "page" });
@@ -164,8 +158,8 @@ export function candidatesFromHtmls(
 
 export interface Collector {
   /** Resolves with every distinct candidate once the grace window / timeout / abort ends collection. */
-  done: Promise<MediaCandidate[]>;
-  add: (candidate: MediaCandidate) => void;
+  done: Promise<SniffedMedia[]>;
+  add: (candidate: SniffedMedia) => void;
   hasNetworkFind: () => boolean;
   isFinished: () => boolean;
   finishNow: () => void;
@@ -178,7 +172,7 @@ export function createCollector(
   const { signal, graceMs = FIRST_FOUND_GRACE_MS } = opts;
   const start = Date.now();
   const seen = new Set<string>();
-  const found: MediaCandidate[] = [];
+  const found: SniffedMedia[] = [];
   let networkFound = false;
   // A manifest (hls/dash) candidate *is* the stream — once we have one, no need to
   // keep waiting out the long interactive grace window meant for a pre-roll ad.
@@ -195,8 +189,8 @@ export function createCollector(
     resolvePromise(found);
   };
 
-  let resolvePromise!: (value: MediaCandidate[]) => void;
-  const done = new Promise<MediaCandidate[]>((resolve) => {
+  let resolvePromise!: (value: SniffedMedia[]) => void;
+  const done = new Promise<SniffedMedia[]>((resolve) => {
     resolvePromise = resolve;
   });
 
@@ -214,7 +208,7 @@ export function createCollector(
     graceTimer = setTimeout(finish, remaining);
   };
 
-  const add = (candidate: MediaCandidate) => {
+  const add = (candidate: SniffedMedia) => {
     if (finished || seen.has(candidate.mediaUrl)) return;
     seen.add(candidate.mediaUrl);
     found.push(candidate);

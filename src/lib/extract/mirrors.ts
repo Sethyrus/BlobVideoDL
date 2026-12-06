@@ -1,4 +1,4 @@
-import type { MediaCandidate } from "./sniff-core";
+import type { SniffedMedia } from "../contracts";
 
 /**
  * Picks the best of a CDN's numbered edge nodes for a candidate
@@ -73,7 +73,7 @@ function firstSuccess(probes: Promise<ProbeResult>[]): Promise<ProbeResult | nul
   });
 }
 
-async function chooseNode(candidate: MediaCandidate, signal?: AbortSignal): Promise<string> {
+async function chooseNode(candidate: SniffedMedia, signal?: AbortSignal): Promise<string> {
   let original: URL;
   try {
     original = new URL(candidate.mediaUrl);
@@ -118,9 +118,9 @@ async function chooseNode(candidate: MediaCandidate, signal?: AbortSignal): Prom
 
 /** Returns the candidates, each moved to the best node of its host; `moved` counts how many were swapped. */
 export async function pickBestNodes(
-  candidates: MediaCandidate[],
+  candidates: SniffedMedia[],
   opts: { signal?: AbortSignal } = {}
-): Promise<{ candidates: MediaCandidate[]; moved: number }> {
+): Promise<{ candidates: SniffedMedia[]; moved: number }> {
   let moved = 0;
   const chosen = await Promise.all(
     candidates.map(async (candidate) => {
