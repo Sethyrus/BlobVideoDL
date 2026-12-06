@@ -24,10 +24,10 @@ Abre `http://localhost:3000`, pega el enlace de la página del vídeo y pulsa De
 
 ```bash
 npm run electron:dev   # para desarrollar, con hot reload
-npm run dist:win       # genera instalador + versión portable en release/
+npm run dist:win       # genera el instalador NSIS de Windows en release/
 ```
 
-`dist:win` produce dos archivos en `release/`: un instalador NSIS normal (`Blob Video DL Setup 1.0.0.exe`) y una versión portable de un solo archivo (`Blob Video DL 1.0.0.exe`) que se ejecuta sin instalar nada (se autoextrae a una carpeta temporal en cada arranque, sin necesitar permisos de administrador).
+`dist:win` produce un instalador NSIS en `release/` (`Blob Video DL Setup 1.0.0.exe`). No hay versión portable: el target `portable` de electron-builder se autoextrae entero en una carpeta temporal en cada arranque, lo que en un paquete de este tamaño supone varios minutos de espera cada vez. Para probar el paquete del sistema operativo en el que estés, sin instalador, usa `npm run electron:pack`.
 
 La versión de escritorio añade un selector de carpeta nativo: ffmpeg escribe el `.mp4` directamente ahí, sin el paso intermedio de servirlo por HTTP y volver a "descargarlo" en el navegador. La última carpeta elegida se recuerda entre sesiones.
 
@@ -47,9 +47,12 @@ La versión de escritorio añade un selector de carpeta nativo: ffmpeg escribe e
 
 Cabos sueltos conocidos, sin decisión o sin verificar todavía — no son bugs del código, son huecos de "alguien tiene que decidir/probar esto":
 
-- **`LICENSE` sigue siendo el de la plantilla Expo original** (copyright de "650 Industries, Inc."), de cuando este proyecto arrancó como scaffold de Expo antes de reescribirse en Next.js. No se ha decidido si sustituirlo por una licencia propia, dejarlo así, o quitarlo (es una herramienta de uso personal, no publicada).
-- **El empaquetado de Windows (`npm run dist:win`) no se ha ejecutado nunca en una máquina Windows real.** La lógica de Electron (arranque, IPC, selector de carpeta, servidor embebido, descarga/cancelación) está verificada en Linux con una ventana real; falta confirmar que `electron-builder --win` genera tanto el instalador NSIS como el `.exe` portable y que ambos arrancan en Windows sin pasos manuales adicionales.
+- **Empaquetado de Windows**: `npm run dist:win` se ha ejecutado con éxito en un host Windows real y genera el instalador NSIS. El flujo del asistente clásico (`oneClick: false` + elegir carpeta) todavía quiere un smoke test manual nuevo; el CI ya comprueba que el ffmpeg `lgpl-shared` empaquetado tiene los demuxers, protocolos y codecs que usa la app.
 - **Estado de los casos soportados**: ver [docs/SITES.md](./docs/SITES.md), un catálogo de comportamientos de sitios (sin nombres) con qué los resuelve y cómo probarlos en local (`npm run test:fixtures`). Es donde se mantiene esto actualizado — el estado de cada caso puede cambiar sin aviso.
+
+## Licencia
+
+MIT — ver [LICENSE](./LICENSE). Los binarios de ffmpeg que se vendorizan/empaquetan y la plantilla original de Expo se acreditan en [NOTICE](./NOTICE).
 
 ## Documentación
 

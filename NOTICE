@@ -1,0 +1,30 @@
+# Third-party notices
+
+Blob Video DL is licensed under the MIT License; see [LICENSE](./LICENSE).
+
+## ffmpeg and ffprobe
+
+ffmpeg and ffprobe are not part of this repository's source tree.
+`scripts/setup-ffmpeg.mjs` downloads a build at install time, and the packaged
+desktop app ships it under `resources/ffmpeg`:
+
+- Windows installer: BtbN/FFmpeg-Builds `win64-lgpl-shared` (LGPL v2.1+).
+- Linux builds: BtbN/FFmpeg-Builds `linux64-gpl` (GPL v2+).
+- macOS development: binaries from Homebrew's `ffmpeg-full` formula.
+
+If you distribute a packaged build, you are responsible for complying with the
+corresponding license, including shipping its license text and, for the GPL
+build, providing access to the corresponding source. FFmpeg is a trademark of
+Fabrice Bellard, originator of the FFmpeg project.
+
+## Original Expo scaffold
+
+This project began from an Expo template (MIT), Copyright (c) 2015-present
+650 Industries, Inc. (aka Expo), before being rewritten as a Next.js + Electron
+application. That original MIT notice is preserved here.
+
+## npm dependencies
+
+Dependencies installed through npm (Next.js, React, Playwright, Electron and
+others) remain under their own licenses, included in their packages under
+`node_modules`.
