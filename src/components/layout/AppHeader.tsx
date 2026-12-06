@@ -53,7 +53,7 @@ export function AppHeader() {
           Modo manual
           <span
             className={styles.help}
-            title="Abre una ventana del navegador para que resuelvas verificaciones o pulses reproducir tú mismo. El análisis sigue cuando el vídeo empieza."
+            title="Abre una ventana del navegador para que resuelvas las verificaciones manualmente y/o pulses reproducir tú mismo. El análisis continuará al detectar el vídeo reproduciéndose."
           >
             <Icon name="info" size={14} />
           </span>
