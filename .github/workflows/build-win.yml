@@ -60,9 +60,10 @@ jobs:
       - name: Smoke test the packaged app (analyze + download with the runner's Chrome/Edge)
         run: node scripts/smoke-packaged.mjs --app "release/win-unpacked/Blob Video DL.exe" --ffmpeg "release/win-unpacked/resources/ffmpeg/ffmpeg.exe"
 
+      # archive: false uploads the file as-is (no zip); the file name becomes the artifact name.
       - uses: actions/upload-artifact@v7
         with:
-          name: installer-windows
+          archive: false
           path: release/*.exe
 
       - name: Publish the release

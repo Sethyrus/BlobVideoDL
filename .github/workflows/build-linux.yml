@@ -60,9 +60,13 @@ jobs:
       - name: Smoke test the packaged app (analyze + download with the runner's Chrome/Edge)
         run: xvfb-run -a node scripts/smoke-packaged.mjs --app release/linux-unpacked/blob-video-dl --ffmpeg release/linux-unpacked/resources/ffmpeg/ffmpeg --no-sandbox
 
+      # archive: false = one artifact per file, uploaded as-is (no zip).
       - uses: actions/upload-artifact@v7
         with:
-          name: installer-linux
-          path: |
-            release/*.AppImage
-            release/*.deb
+          archive: false
+          path: release/*.AppImage
+
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: release/*.deb
