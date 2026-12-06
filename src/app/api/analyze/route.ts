@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { createJob } from "@/lib/jobs";
 import { isSniffEngine } from "@/lib/contracts";
 import { runAnalyzeJob } from "@/lib/runner/analyze";
+import { analyzeLimiter, MAX_CONCURRENT_ANALYSES } from "@/lib/runner/limits";
 
 export const runtime = "nodejs";
 export const maxDuration = 600;
@@ -31,9 +32,22 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: "Solo se admiten URLs http/https." }, { status: 400 });
   }
 
-  const jobId = crypto.randomUUID();
-  createJob(jobId, "analyze");
-  void runAnalyzeJob(jobId, pageUrl, interactive, { executablePath, incognito, userAgent, engine });
+  if (!analyzeLimiter.tryAcquire()) {
+    return Response.json(
+      { error: `Hay ${MAX_CONCURRENT_ANALYSES} análisis en curso. Espera a que termine uno antes de lanzar otro.` },
+      { status: 429 }
+    );
+  }
+  try {
+    const jobId = crypto.randomUUID();
+    createJob(jobId, "analyze");
+    void runAnalyzeJob(jobId, pageUrl, interactive, { executablePath, incognito, userAgent, engine }).finally(() =>
+      analyzeLimiter.release()
+    );
 
-  return Response.json({ jobId }, { status: 202 });
+    return Response.json({ jobId }, { status: 202 });
+  } catch (err) {
+    analyzeLimiter.release();
+    throw err;
+  }
 }

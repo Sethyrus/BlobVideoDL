@@ -81,6 +81,7 @@ type GlobalJobs = typeof globalThis & {
   __blobdlTimers?: Map<string, NodeJS.Timeout>;
   __blobdlAbort?: Map<string, AbortController>;
   __blobdlWatchers?: Map<string, number>;
+  __blobdlJobListeners?: Map<string, Set<JobListener>>;
   __blobdlJobsBridge?: JobsBridge;
 };
 
@@ -97,6 +98,11 @@ globalForJobs.__blobdlAbort = abortControllers;
 // only gets cancelled once the *last* one disconnects, not the first.
 const watcherCounts = globalForJobs.__blobdlWatchers ?? new Map<string, number>();
 globalForJobs.__blobdlWatchers = watcherCounts;
+// Change notifications for SSE streams: createJob/updateJob/deleteJob notify, and the
+// stream route pushes the new state instead of polling the store every 400ms.
+type JobListener = (job: Job | undefined) => void;
+const jobListeners = globalForJobs.__blobdlJobListeners ?? new Map<string, Set<JobListener>>();
+globalForJobs.__blobdlJobListeners = jobListeners;
 
 // Safety net for a client that starts a job and then never fetches the result
 // (closed tab, crashed browser, ...) — don't leak temp files/jobs forever.
@@ -114,6 +120,7 @@ export function createJob(id: string, kind: JobKind): Job {
     createdAt: Date.now(),
   };
   store.create(id, job);
+  notifyJob(id);
   return job;
 }
 
@@ -127,6 +134,7 @@ export function listJobs(): Job[] {
 
 export function updateJob(id: string, patch: Partial<Job>): void {
   store.update(id, patch);
+  notifyJob(id);
 }
 
 export function deleteJob(id: string): void {
@@ -137,6 +145,7 @@ export function deleteJob(id: string): void {
     clearTimeout(timer);
     cleanupTimers.delete(id);
   }
+  notifyJob(id);
 }
 
 export function registerAbortController(id: string, controller: AbortController): void {
@@ -180,6 +189,33 @@ export function removeWatcher(id: string): number {
     watcherCounts.set(id, remaining);
   }
   return remaining;
+}
+
+function notifyJob(id: string): void {
+  const listeners = jobListeners.get(id);
+  if (!listeners) return;
+  const job = store.get(id);
+  for (const listener of listeners) {
+    try {
+      listener(job);
+    } catch {
+      // a watcher must never break the job itself
+    }
+  }
+}
+
+/** Subscribes to a job's changes; returns the unsubscribe function. */
+export function subscribeJob(id: string, listener: JobListener): () => void {
+  let listeners = jobListeners.get(id);
+  if (!listeners) {
+    listeners = new Set();
+    jobListeners.set(id, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) jobListeners.delete(id);
+  };
 }
 
 const TERMINAL_STATUSES: ReadonlySet<JobStatus> = new Set(["done", "error", "cancelled"]);
