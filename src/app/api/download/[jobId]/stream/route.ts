@@ -72,11 +72,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ jobId: s
       };
 
       unsubscribe = subscribeJob(jobId, push);
+      req.signal.addEventListener("abort", close);
       // Push the current state immediately: the job may already have progressed (or
       // finished) between the POST that created it and this subscription.
       push(getJob(jobId));
-
-      req.signal.addEventListener("abort", close);
     },
     cancel() {
       // The consumer went away (tab closed / navigated away) without an abort event.
