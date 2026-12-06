@@ -1,9 +1,9 @@
 name: Build
 
 # One workflow for every platform: a tag `vX.Y.Z` builds the Windows installer, the Linux
-# AppImage/.deb and (once its job lands) the macOS dmg, then a single `publish` job uploads
-# them all to one GitHub Release. `workflow_dispatch` runs every build and lists the assets
-# but never publishes, so it can be used to validate the pipeline without releasing.
+# AppImage/.deb and the macOS dmg/zip, then a single `publish` job uploads them all to one
+# GitHub Release. `workflow_dispatch` runs every build and lists the assets but never
+# publishes, so it can be used to validate the pipeline without releasing.
 on:
   push:
     tags: ["v*"]
@@ -166,11 +166,100 @@ jobs:
           archive: false
           path: release/*.deb
 
+  macos:
+    # Pinned: macOS 14 runners were retired in November 2026. This arm64 image ships
+    # Google Chrome + Edge (the packaged app drives the system browser, not Playwright's
+    # Chromium) and the Xcode Command Line Tools needed to build ffmpeg from source.
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Check the tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          pkg="v$(node -p "require('./package.json').version")"
+          if [ "$pkg" != "$GITHUB_REF_NAME" ]; then
+            echo "El tag $GITHUB_REF_NAME no coincide con package.json ($pkg)"; exit 1
+          fi
+
+      - name: Assert the runner is Apple Silicon
+        run: |
+          if [ "$(uname -m)" != "arm64" ]; then
+            echo "Se esperaba un runner arm64, no $(uname -m)"; exit 1
+          fi
+
+      # No hay un prebuilt LGPL completo y de confianza para macOS, así que el postinstall
+      # compila ffmpeg desde un tarball fijado (scripts/build-ffmpeg-macos.mjs). La clave
+      # incluye el hash de ese script: cualquier cambio en flags/versión invalida la caché.
+      - name: Cache the macOS ffmpeg build
+        uses: actions/cache@v6
+        with:
+          path: vendor/ffmpeg
+          key: ffmpeg-macos-arm64-${{ hashFiles('scripts/build-ffmpeg-macos.mjs') }}
+
+      # postinstall also compiles ffmpeg unless the cache above restored it. The packaged
+      # app uses the runner's system Chrome/Edge, so Playwright's Chromium is skipped.
+      - name: Install dependencies
+        env:
+          BLOBDL_SKIP_BROWSER_DOWNLOAD: "1"
+        run: npm ci
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Check the bundled ffmpeg is LGPL, arm64 and self-contained
+        run: node scripts/check-ffmpeg.mjs vendor/ffmpeg/ffmpeg vendor/ffmpeg/ffprobe --macos-portable
+
+      - name: Build the packages
+        run: npm run dist:mac -- --publish never
+
+      - name: Package size
+        run: |
+          du -sh release/mac-arm64
+          ls -lh release/*.dmg release/*.zip
+
+      - name: Smoke test the packaged app (analyze + download with the runner's Chrome/Edge)
+        run: node scripts/smoke-packaged.mjs --app "release/mac-arm64/Blob Video DL.app/Contents/MacOS/Blob Video DL" --ffmpeg "release/mac-arm64/Blob Video DL.app/Contents/Resources/ffmpeg/ffmpeg"
+
+      # The smoke test exercises the unpacked app; this checks the actual distribution
+      # shape: icon, real (non-symlink) arm64 ffmpeg, ad-hoc signature and a mountable dmg.
+      - name: Check the app bundle and the DMG
+        run: |
+          app="release/mac-arm64/Blob Video DL.app"
+          test -f "$app/Contents/Resources/icon.icns"
+          test ! -L "$app/Contents/Resources/ffmpeg/ffmpeg"
+          file "$app/Contents/Resources/ffmpeg/ffmpeg" | grep -q "Mach-O 64-bit executable arm64"
+          codesign --verify --deep --strict "$app"
+          codesign -dv --verbose=2 "$app" 2>&1 | grep -q "Signature=adhoc"
+
+          mnt="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" release/*.dmg >/dev/null
+          test -d "$mnt/Blob Video DL.app"
+          hdiutil detach "$mnt" >/dev/null
+          rm -rf "$mnt"
+
+      # archive: false = one artifact per file, uploaded as-is (no zip).
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: release/*.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: release/*.zip
+
   # Single publisher: runs only after every build job succeeded, so a tag never publishes a
   # partial release. On workflow_dispatch it still downloads and lists the assets (no
   # release), which validates the whole pipeline without creating anything.
   publish:
-    needs: [windows, linux] # add `macos` here when its job lands
+    needs: [windows, linux, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

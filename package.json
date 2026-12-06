@@ -9,9 +9,10 @@
     "build": "next build",
     "start": "next start",
     "electron:dev": "concurrently -k \"next dev\" \"wait-on http://localhost:3000 && electron .\"",
-    "electron:pack": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --dir -c.mac.identity=null",
+    "electron:pack": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --dir",
     "dist:win": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --win",
     "dist:linux": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --linux",
+    "dist:mac": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --mac --arm64",
     "test:unit": "node --import tsx --test \"src/**/*.test.ts\"",
     "test:fixtures": "node scripts/fixtures/run.mjs",
     "postinstall": "node scripts/install-playwright-browser.mjs && node scripts/setup-ffmpeg.mjs",
@@ -63,6 +64,7 @@
       "electron/**",
       "package.json",
       "build/icon.ico",
+      "build/icon.icns",
       "build/icons/**",
       "!node_modules/**/*"
     ],
@@ -94,6 +96,17 @@
       "icon": "build/icons",
       "syncDesktopName": true,
       "executableName": "blob-video-dl"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.utilities",
+      "icon": "build/icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,

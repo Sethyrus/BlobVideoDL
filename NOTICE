@@ -10,7 +10,12 @@ desktop app ships it under `resources/ffmpeg`:
 
 - Windows installer: BtbN/FFmpeg-Builds `win64-lgpl-shared` (LGPL v2.1+).
 - Linux packages: BtbN/FFmpeg-Builds `linux64-lgpl` (LGPL v2.1+).
-- macOS development: binaries from Homebrew's `ffmpeg-full` formula.
+- macOS packages: compiled from the official FFmpeg 8.1.2 source tarball
+  (`https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz`, SHA256
+  `464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c`),
+  LGPL v2.1+, static, with TLS via macOS SecureTransport and the DASH demuxer
+  via the system libxml2. `scripts/build-ffmpeg-macos.mjs` is the build script
+  and `resources/ffmpeg/SOURCE.txt` records the exact configure line.
 
 If you distribute a packaged build, you are responsible for complying with the
 LGPL, including shipping its license text (the build's `LICENSE.txt` is copied

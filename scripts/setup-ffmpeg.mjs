@@ -12,21 +12,20 @@
 // Windows and Linux builds: Linux uses the static "lgpl" build, Windows the
 // "lgpl-shared" one (smaller: shared DLLs). Both are LGPL (no GPL-only encoders we
 // never use: the app only remuxes with `-c copy` and encodes one mjpeg thumbnail) and
-// include every demuxer we need, DASH's .mpd support among them. On macOS there's no equivalent trusted "latest"
-// build to pull from, so instead we copy the ffmpeg/ffprobe binaries from a local
-// Homebrew install of `ffmpeg-full` (`brew install ffmpeg-full`) — deliberately NOT
-// the plain `ffmpeg` formula, which is compiled without `--enable-libxml2` and so
-// has no `dash` demuxer at all (confirmed: it fails every .mpd candidate with
-// "Invalid data found when processing input", and "Unknown input format: 'dash'"
-// when the demuxer is forced explicitly). This only covers the dev environment
-// (`npm install` / `npm run dev`), not packaging: there's still no macOS target in
-// package.json's electron-builder config.
-import { existsSync, mkdirSync, rmSync, readdirSync, renameSync, lstatSync, readlinkSync, symlinkSync } from "node:fs";
+// include every demuxer we need, DASH's .mpd support among them.
+//
+// macOS has no equivalent trusted prebuilt (BtbN publishes none, and the alternatives
+// are GPL, missing hls/dash/https or ffprobe, Intel-only, or rolling "latest" URLs),
+// so `build-ffmpeg-macos.mjs` compiles a pinned, static LGPL build from source. It
+// links only to macOS system frameworks, so the packaged app works on a Mac without
+// Homebrew. See that file for the exact configure flags and licence/portability checks.
+import { existsSync, mkdirSync, rmSync, readdirSync, renameSync } from "node:fs";
 import { chmodSync } from "node:fs";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { ensureMacosFfmpeg } from "./build-ffmpeg-macos.mjs";
 
 const VENDOR_DIR = path.join(process.cwd(), "vendor", "ffmpeg");
 
@@ -58,76 +57,9 @@ const TARGETS = {
   },
 };
 
-// macOS: no hay un origen tipo BtbN con builds arm64 de confianza, así que en vez de
-// descargar un archivo enlazamos (symlink) los binarios de una instalación local de Homebrew.
-// Tiene que ser `ffmpeg-full` (keg-only) y no el formula `ffmpeg` a secas: solo
-// `ffmpeg-full` pasa `--enable-libxml2` en su build, que es lo que registra el
-// demuxer DASH — sin él, cualquier candidato .mpd falla al abrirse.
-const DARWIN_BINS = ["ffmpeg", "ffprobe"];
-const DARWIN_BREW_FORMULA = "ffmpeg-full";
-
-async function setupDarwin() {
-  let brewPrefix;
-  try {
-    brewPrefix = execFileSync("brew", ["--prefix", DARWIN_BREW_FORMULA], { encoding: "utf8" }).trim();
-  } catch {
-    throw new Error(
-      `No se encontró ${DARWIN_BREW_FORMULA} vía Homebrew. Instálalo con \`brew install ${DARWIN_BREW_FORMULA}\` ` +
-        `(instala también ffprobe) y vuelve a ejecutar \`npm install\` o \`node scripts/setup-ffmpeg.mjs\`. ` +
-        `Alternativamente, coloca los binarios manualmente en ${VENDOR_DIR}.`
-    );
-  }
-
-  mkdirSync(VENDOR_DIR, { recursive: true });
-  for (const binName of DARWIN_BINS) {
-    const sourceBin = path.join(brewPrefix, "bin", binName);
-    if (!existsSync(sourceBin)) {
-      // `brew --prefix <formula>` succeeds even if the formula was never installed (it just
-      // computes where it *would* live), so this is the actual "not installed" case in practice.
-      throw new Error(
-        `No se encontró ${binName} en ${sourceBin}. Instala ffmpeg con \`brew install ${DARWIN_BREW_FORMULA}\` ` +
-          `(instala también ffprobe) y vuelve a ejecutar \`npm install\` o \`node scripts/setup-ffmpeg.mjs\`.`
-      );
-    }
-    const binPath = path.join(VENDOR_DIR, binName);
-    // A *symlink* to Homebrew's stable prefix (/opt/homebrew/opt/ffmpeg-full/bin/...), not a
-    // copy: the Homebrew binaries are dynamically linked against the versioned Cellar folder
-    // (…/ffmpeg-full/9.0.1_1/lib), so a copy stops launching ("Library not loaded") as soon as
-    // `brew upgrade` removes that version. The opt/ prefix always points at the current one.
-    rmSync(binPath, { force: true });
-    symlinkSync(sourceBin, binPath);
-    console.log(`[setup-ffmpeg] listo: ${binPath} -> ${sourceBin}`);
-  }
-}
-
-/** True when vendor/ffmpeg/<bin> is a symlink to Homebrew's ffmpeg-full that still resolves. */
-function isHealthyBrewLink(binName) {
-  const binPath = path.join(VENDOR_DIR, binName);
-  try {
-    if (!lstatSync(binPath).isSymbolicLink()) return false;
-    return existsSync(binPath) && readlinkSync(binPath).includes(DARWIN_BREW_FORMULA);
-  } catch {
-    return false;
-  }
-}
-
 async function main() {
   if (process.platform === "darwin") {
-    if (DARWIN_BINS.every(isHealthyBrewLink)) {
-      console.log(`[setup-ffmpeg] ya enlazado en ${VENDOR_DIR}, nada que hacer.`);
-      return;
-    }
-    try {
-      await setupDarwin();
-    } catch (err) {
-      // Someone who dropped their own binaries into vendor/ffmpeg (as the error suggests)
-      // shouldn't have `npm install` fail just because Homebrew isn't around.
-      if (DARWIN_BINS.every((binName) => existsSync(path.join(VENDOR_DIR, binName)))) {
-        console.warn(`[setup-ffmpeg] aviso: ${err.message}\n[setup-ffmpeg] se conservan los binarios existentes en ${VENDOR_DIR}.`);
-        return;
-      }
-      throw err;
-    }
+    await ensureMacosFfmpeg({ vendorDir: VENDOR_DIR });
     return;
   }
 
