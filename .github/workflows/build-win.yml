@@ -45,19 +45,7 @@ jobs:
         run: npm run test:unit
 
       - name: Check the bundled ffmpeg has what the app needs
-        shell: pwsh
-        run: |
-          $ffmpeg = "vendor/ffmpeg/ffmpeg.exe"
-          $checks = @{ "-demuxers" = @("dash","hls"); "-protocols" = @("https","tls","file"); "-encoders" = @("mjpeg","aac","mpeg2video"); "-bsfs" = @("aac_adtstoasc") }
-          $failed = $false
-          foreach ($flag in $checks.Keys) {
-            $out = & $ffmpeg -hide_banner $flag 2>&1 | Out-String
-            foreach ($name in $checks[$flag]) {
-              if ($out -match "(?m)(^|\s)$name(\s|$)") { Write-Host "OK   $flag $name" }
-              else { Write-Host "FALTA $flag $name"; $failed = $true }
-            }
-          }
-          if ($failed) { throw "El ffmpeg lgpl-shared no tiene todo lo necesario (valorar gpl-shared)" }
+        run: node scripts/check-ffmpeg.mjs vendor/ffmpeg/ffmpeg.exe
 
       - name: Build the installer
         run: npm run dist:win -- --publish never

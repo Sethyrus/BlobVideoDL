@@ -8,10 +8,11 @@
 //
 // Picks the archive matching the host OS (process.platform), since this script is
 // meant to be run on the machine you're building/packaging for (e.g. run it on
-// Windows to produce the Windows ffmpeg.exe for the Electron build). BtbN only
-// publishes Windows and Linux builds: Linux uses the static "gpl" build, Windows the
-// "lgpl-shared" one (smaller: shared DLLs, no GPL encoders we don't use). Both include
-// every demuxer we need, DASH's .mpd support among them. On macOS there's no equivalent trusted "latest"
+// Windows to produce the Windows ffmpeg.exe for the Electron build). BtbN publishes
+// Windows and Linux builds: Linux uses the static "lgpl" build, Windows the
+// "lgpl-shared" one (smaller: shared DLLs). Both are LGPL (no GPL-only encoders we
+// never use: the app only remuxes with `-c copy` and encodes one mjpeg thumbnail) and
+// include every demuxer we need, DASH's .mpd support among them. On macOS there's no equivalent trusted "latest"
 // build to pull from, so instead we copy the ffmpeg/ffprobe binaries from a local
 // Homebrew install of `ffmpeg-full` (`brew install ffmpeg-full`) — deliberately NOT
 // the plain `ffmpeg` formula, which is compiled without `--enable-libxml2` and so
@@ -31,7 +32,7 @@ const VENDOR_DIR = path.join(process.cwd(), "vendor", "ffmpeg");
 
 const TARGETS = {
   linux: {
-    archiveUrl: "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz",
+    archiveUrl: "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-lgpl.tar.xz",
     archiveName: "ffmpeg.tar.xz",
     // ffprobe ships in the same archive and is used by src/lib/extract/probe.ts for
     // the candidate preview metadata (resolution/duration).
@@ -188,6 +189,18 @@ async function main() {
       renameSync(path.join(binDir, file), path.join(VENDOR_DIR, file));
       console.log(`[setup-ffmpeg] listo: ${path.join(VENDOR_DIR, file)}`);
     }
+  }
+
+  // Ship the build's license text next to the binaries: extraResources copies the whole
+  // vendor/ffmpeg dir, so this travels with the installed app.
+  const licenseSrc = ["LICENSE", "LICENSE.txt", "COPYING.GPLv2", "COPYING.LGPLv2.1"]
+    .map((file) => path.join(extractDir, topLevelDir, file))
+    .find((file) => existsSync(file));
+  if (licenseSrc) {
+    const licenseDst = path.join(VENDOR_DIR, "LICENSE.txt");
+    rmSync(licenseDst, { force: true });
+    renameSync(licenseSrc, licenseDst);
+    console.log(`[setup-ffmpeg] listo: ${licenseDst}`);
   }
 
   rmSync(archivePath, { force: true });
