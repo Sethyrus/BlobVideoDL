@@ -60,6 +60,47 @@ jobs:
       - name: Smoke test the packaged app (analyze + download with the runner's Chrome/Edge)
         run: xvfb-run -a node scripts/smoke-packaged.mjs --app release/linux-unpacked/blob-video-dl --ffmpeg release/linux-unpacked/resources/ffmpeg/ffmpeg --no-sandbox
 
+      # The smoke test above exercises linux-unpacked, not the AppImage itself. Extract it
+      # to check its desktop/icon metadata, then boot it under xvfb: the static AppImage
+      # runtime (toolsets.appimage 1.0.3) must start in seconds, not fall back to the old
+      # FUSE2 extract-and-run path that took 30s+ on some systems.
+      - name: Check the AppImage contents and startup
+        run: |
+          appimage=$(ls release/*.AppImage | head -1)
+          "$appimage" --appimage-extract >/dev/null
+          echo "DirIcon: $(file -L squashfs-root/.DirIcon)"
+          file -L squashfs-root/.DirIcon | grep -q 'PNG image data'
+          desktop=$(ls squashfs-root/*.desktop | head -1)
+          echo "Desktop entry: $desktop"
+          grep -q '^Icon=' "$desktop"
+          grep -q '^StartupWMClass=' "$desktop"
+          icon=$(sed -n 's/^Icon=//p' "$desktop" | head -1)
+          find squashfs-root/usr/share/icons -name "${icon}.png" | grep -q .
+
+          # The previous step's app may take a moment to release the port.
+          for _ in $(seq 1 10); do curl -sf http://127.0.0.1:4173 >/dev/null || break; sleep 1; done
+          if curl -sf http://127.0.0.1:4173 >/dev/null; then
+            echo "El puerto 4173 sigue ocupado; no se puede medir el arranque del AppImage"
+            exit 1
+          fi
+          command -v fusermount3 >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq fuse3)
+
+          start=$(date +%s)
+          xvfb-run -a "$appimage" --no-sandbox &
+          pid=$!
+          up=0
+          for _ in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:4173 >/dev/null; then up=1; break; fi
+            sleep 1
+          done
+          elapsed=$(( $(date +%s) - start ))
+          pkill -P "$pid" 2>/dev/null || true
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          echo "AppImage boot: ${elapsed}s (up=${up})"
+          test "$up" = "1"
+          test "$elapsed" -lt 30
+
       # archive: false = one artifact per file, uploaded as-is (no zip).
       - uses: actions/upload-artifact@v7
         with:
