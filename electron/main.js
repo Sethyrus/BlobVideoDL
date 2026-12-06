@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeTheme } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeTheme, net } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
@@ -60,6 +60,55 @@ function readHistory() {
 function writeHistory(entries) {
   fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
   fs.writeFileSync(HISTORY_PATH, JSON.stringify(entries.slice(-HISTORY_MAX_ENTRIES)));
+}
+
+// --- Update check ---------------------------------------------------------
+// The app is unsigned (ad-hoc on macOS), so Squirrel.Mac / electron-updater cannot
+// install updates silently: macOS requires a Developer ID signature. Instead we read
+// the latest GitHub Release and let the renderer offer the right asset to download.
+// One request per app launch; `force` is there for a future "check now" button.
+const UPDATE_REPO = "Sethyrus/BlobVideoDL";
+const UPDATE_TIMEOUT_MS = 8000;
+let updateCheckPromise = null;
+
+async function fetchLatestRelease() {
+  const res = await net.fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      "User-Agent": `blob-video-dl/${app.getVersion()}`,
+    },
+    signal: AbortSignal.timeout(UPDATE_TIMEOUT_MS),
+  });
+  if (!res.ok) return null;
+  const release = await res.json();
+  if (!release || typeof release.tag_name !== "string" || release.draft || release.prerelease) return null;
+  return {
+    currentVersion: app.getVersion(),
+    latestVersion: release.tag_name.replace(/^v/i, ""),
+    releaseUrl: typeof release.html_url === "string" ? release.html_url : "",
+    assets: Array.isArray(release.assets)
+      ? release.assets
+          .filter((asset) => asset && typeof asset.name === "string" && typeof asset.browser_download_url === "string")
+          .map((asset) => ({ name: asset.name, url: asset.browser_download_url }))
+      : [],
+    platform: process.platform,
+    arch: process.arch,
+  };
+}
+
+/** Only links to this project's GitHub pages may be opened from the renderer. */
+function isAllowedExternalUrl(target) {
+  if (typeof target !== "string") return false;
+  try {
+    const url = new URL(target);
+    return (
+      url.protocol === "https:" &&
+      url.hostname === "github.com" &&
+      (url.pathname === `/${UPDATE_REPO}` || url.pathname.startsWith(`/${UPDATE_REPO}/`))
+    );
+  } catch {
+    return false;
+  }
 }
 
 let mainWindow;
@@ -274,6 +323,18 @@ if (!gotSingleInstanceLock) {
     });
 
     ipcMain.handle("path-exists", (_event, target) => typeof target === "string" && fs.existsSync(target));
+
+    ipcMain.handle("check-for-update", (_event, force = false) => {
+      if (force === true) updateCheckPromise = null;
+      updateCheckPromise ??= fetchLatestRelease().catch(() => null);
+      return updateCheckPromise;
+    });
+
+    ipcMain.handle("open-external", async (_event, target) => {
+      if (!isAllowedExternalUrl(target)) return "Solo se pueden abrir enlaces de GitHub del proyecto.";
+      await shell.openExternal(target);
+      return null;
+    });
 
     ipcMain.handle("read-history", () => readHistory());
     ipcMain.handle("write-history", (_event, entries) => {

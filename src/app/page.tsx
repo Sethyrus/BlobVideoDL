@@ -3,6 +3,7 @@
 import { useAnalyze } from "@/context/analyze-context";
 import { useDownloads } from "@/context/downloads-context";
 import { AppHeader } from "@/components/layout/AppHeader";
+import { UpdateBanner } from "@/components/update/UpdateBanner";
 import { EmptyState } from "@/components/layout/EmptyState";
 import { AnalyzePanel } from "@/components/analyze/AnalyzePanel";
 import { DownloadsList } from "@/components/downloads/DownloadsList";
@@ -16,6 +17,7 @@ export default function Home() {
   return (
     <div className={styles.app}>
       <AppHeader />
+      <UpdateBanner />
       <main className={styles.main}>
         <div className={styles.column}>
           <AnalyzePanel />

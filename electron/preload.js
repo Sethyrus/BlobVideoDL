@@ -13,4 +13,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   pathExists: (target) => ipcRenderer.invoke("path-exists", target),
   readHistory: () => ipcRenderer.invoke("read-history"),
   writeHistory: (entries) => ipcRenderer.invoke("write-history", entries),
+  checkForUpdate: (force) => ipcRenderer.invoke("check-for-update", force === true),
+  // Resolve to null on success, or a readable error string (e.g. a non-GitHub URL).
+  openExternal: (url) => ipcRenderer.invoke("open-external", url),
 });

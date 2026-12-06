@@ -37,6 +37,10 @@ En macOS, `dist:mac` genera un `.dmg` y un `.zip` para **Apple Silicon (arm64)**
 
 La versión de escritorio añade un selector de carpeta nativo: ffmpeg escribe el `.mp4` directamente ahí, sin el paso intermedio de servirlo por HTTP y volver a "descargarlo" en el navegador. La última carpeta elegida se recuerda entre sesiones.
 
+### Actualizaciones
+
+La app de escritorio comprueba al arrancar si hay una versión más reciente en GitHub y, si la hay, muestra un aviso con **Descargar** (el archivo de tu plataforma) y **Ver release**. El aviso se puede descartar por versión. No instala nada por sí sola: en macOS la actualización silenciosa exige una firma de desarrollador (Squirrel.Mac) y la app es ad-hoc; en Windows/Linux tampoco se ha añadido un actualizador silencioso.
+
 ## Cómo funciona
 
 1. Se abre la página en un navegador Chromium (Chrome/Edge del sistema, o el que elijas en Ajustes) en modo headless con `navigator.webdriver` camuflado (varios sitios rechazan inicializar el reproductor si detectan automatización).
@@ -56,6 +60,7 @@ Cabos sueltos conocidos, sin decisión o sin verificar todavía — no son bugs 
 - **Empaquetado de Windows**: `npm run dist:win` se ha ejecutado con éxito en un host Windows real y genera el instalador NSIS. El flujo del asistente clásico (`oneClick: false` + elegir carpeta) todavía quiere un smoke test manual nuevo; el CI ya comprueba que el ffmpeg `lgpl-shared` empaquetado tiene los demuxers, protocolos y codecs que usa la app.
 - **Empaquetado de Linux**: `npm run dist:linux` genera AppImage + `.deb` en un host Linux. El CI valida el paquete con un smoke test real bajo `xvfb` y, además, extrae y arranca el AppImage para comprobar su `.DirIcon`/`.desktop` y que el arranque no se degrada. El AppImage usa el runtime estático (sin `libfuse2`); el `.deb` no lo necesita. La publicación de un Release multi-OS sigue pendiente de decisión: de momento el workflow de Linux solo sube artifacts.
 - **Empaquetado de macOS**: `npm run dist:mac` genera `.dmg` + `.zip` arm64. El CI lo valida con un smoke test real del `.app` y comprueba que el ffmpeg empaquetado es arm64 LGPL y solo enlaza librerías del sistema, además de montar el `.dmg` y verificar la firma ad-hoc. Sin Developer ID ni notarización, así que el primer arranque requiere el paso manual de Gatekeeper descrito arriba. Solo Apple Silicon.
+- **Actualización automática**: hoy solo hay aviso + descarga. La instalación silenciosa (`electron-updater`) requeriría firma Developer ID y notarización en macOS; en Windows/Linux sería posible, pero añade dependencias y metadatos (`latest*.yml`/`.blockmap`) al Release.
 - **Estado de los casos soportados**: ver [docs/SITES.md](./docs/SITES.md), un catálogo de comportamientos de sitios (sin nombres) con qué los resuelve y cómo probarlos en local (`npm run test:fixtures`). Es donde se mantiene esto actualizado — el estado de cada caso puede cambiar sin aviso.
 
 ## Licencia

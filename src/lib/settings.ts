@@ -1,3 +1,5 @@
+import type { UpdateInfo } from "./version";
+
 declare global {
   interface Window {
     electronAPI?: {
@@ -13,6 +15,10 @@ declare global {
       pathExists: (target: string) => Promise<boolean>;
       readHistory: () => Promise<unknown[]>;
       writeHistory: (entries: unknown[]) => Promise<void>;
+      /** Latest GitHub Release, or null when the check fails / there is nothing newer. */
+      checkForUpdate: (force?: boolean) => Promise<UpdateInfo | null>;
+      /** Opens an allowlisted github.com link; resolves to null on success or an error. */
+      openExternal: (url: string) => Promise<string | null>;
     };
   }
 }
@@ -22,7 +28,8 @@ export type SettingsKey =
   | "maxConcurrentDownloads"
   | "browserExecutablePath"
   | "browserIncognito"
-  | "browserUserAgent";
+  | "browserUserAgent"
+  | "updateDismissedVersion";
 
 function storageKey(key: SettingsKey): string {
   return `blobdl.${key}`;
