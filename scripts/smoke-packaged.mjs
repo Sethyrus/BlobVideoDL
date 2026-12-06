@@ -1,5 +1,5 @@
 // End-to-end smoke test of a *packaged* build (used by CI, runnable locally too):
-//   node scripts/smoke-packaged.mjs --app <path to the app executable> --ffmpeg <path to the bundled ffmpeg> [--browser <chromium executable>]
+//   node scripts/smoke-packaged.mjs --app <path to the app executable> --ffmpeg <path to the bundled ffmpeg> [--browser <chromium executable>] [--no-sandbox]
 // (--browser only for machines without Chrome/Edge, e.g. a Mac with just Brave; CI relies on autodetection.)
 //
 // 1. Uses the bundled ffmpeg to make a tiny real HLS stream and serves it from a local page.
@@ -18,6 +18,9 @@ const arg = (name) => args[args.indexOf(`--${name}`) + 1];
 const appPath = arg("app");
 const ffmpegPath = arg("ffmpeg");
 const browserPath = args.includes("--browser") ? arg("browser") : undefined;
+// Linux CI runs Electron under xvfb; Ubuntu 24.04's AppArmor restrictions can make
+// Chromium's sandbox refuse to start, so allow opting out explicitly.
+const appArgs = args.includes("--no-sandbox") ? ["--no-sandbox"] : [];
 if (!appPath || !ffmpegPath) {
   console.error("Uso: node scripts/smoke-packaged.mjs --app <exe> --ffmpeg <ffmpeg>");
   process.exit(2);
@@ -111,7 +114,7 @@ try {
   if (await fetch(APP_URL).then(() => true, () => false)) fail(`${APP_URL} ya está en uso: cierra la app/servidor que lo ocupa`);
   // ELECTRON_RUN_AS_NODE (set by some editors' terminals) would make Electron behave as plain Node.
   const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
-  app = spawn(appPath, [], { stdio: "ignore", detached: false, env });
+  app = spawn(appPath, appArgs, { stdio: "ignore", detached: false, env });
   await waitFor(APP_URL, 60000);
 
   // 3. Analyze.

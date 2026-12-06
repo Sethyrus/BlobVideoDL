@@ -8,7 +8,7 @@ Herramienta personal para descargar vídeos que se reproducen mediante una URL `
 npm install
 ```
 
-Esto también descarga Chromium (solo para desarrollo; la app empaquetada usa el Chrome o Edge del sistema, o el navegador Chromium que elijas en Ajustes) y vendoriza un binario de ffmpeg en `vendor/ffmpeg/` (ver el porqué en [CLAUDE.md](./CLAUDE.md)).
+Esto también descarga Chromium (solo para desarrollo; la app empaquetada usa el Chrome o Edge del sistema, o el navegador Chromium que elijas en Ajustes) y vendoriza un binario de ffmpeg en `vendor/ffmpeg/` (ver el porqué en [CLAUDE.md](./CLAUDE.md)). En Windows y Linux se descarga la variante LGPL de BtbN; en macOS se enlaza la instalación local de Homebrew `ffmpeg-full`.
 
 ## Uso
 
@@ -24,10 +24,13 @@ Abre `http://localhost:3000`, pega el enlace de la página del vídeo y pulsa De
 
 ```bash
 npm run electron:dev   # para desarrollar, con hot reload
-npm run dist:win       # genera el instalador NSIS de Windows en release/
+npm run dist:win       # instalador NSIS de Windows en release/
+npm run dist:linux     # AppImage + .deb en release/ (construir en Linux)
 ```
 
 `dist:win` produce un instalador NSIS en `release/` (`Blob Video DL Setup 1.0.0.exe`). No hay versión portable: el target `portable` de electron-builder se autoextrae entero en una carpeta temporal en cada arranque, lo que en un paquete de este tamaño supone varios minutos de espera cada vez. Para probar el paquete del sistema operativo en el que estés, sin instalador, usa `npm run electron:pack`.
+
+En Linux, `dist:linux` genera un AppImage y un `.deb` en `release/`. El `.deb` es la opción recomendada en Ubuntu/Debian; el AppImage necesita `libfuse2`/`libfuse2t64` en el equipo del usuario (o ejecutarlo con `--appimage-extract-and-run`), porque Ubuntu 24.04 y posteriores ya no lo traen. En las tres plataformas la app empaquetada usa el Chrome o Edge del sistema.
 
 La versión de escritorio añade un selector de carpeta nativo: ffmpeg escribe el `.mp4` directamente ahí, sin el paso intermedio de servirlo por HTTP y volver a "descargarlo" en el navegador. La última carpeta elegida se recuerda entre sesiones.
 
@@ -48,6 +51,7 @@ La versión de escritorio añade un selector de carpeta nativo: ffmpeg escribe e
 Cabos sueltos conocidos, sin decisión o sin verificar todavía — no son bugs del código, son huecos de "alguien tiene que decidir/probar esto":
 
 - **Empaquetado de Windows**: `npm run dist:win` se ha ejecutado con éxito en un host Windows real y genera el instalador NSIS. El flujo del asistente clásico (`oneClick: false` + elegir carpeta) todavía quiere un smoke test manual nuevo; el CI ya comprueba que el ffmpeg `lgpl-shared` empaquetado tiene los demuxers, protocolos y codecs que usa la app.
+- **Empaquetado de Linux**: `npm run dist:linux` genera AppImage + `.deb` en un host Linux y el CI lo valida con un smoke test real del paquete bajo `xvfb`. El AppImage requiere `libfuse2t64` en Ubuntu 24.04+; el `.deb` no. La publicación de un Release multi-OS sigue pendiente de decisión: de momento el workflow de Linux solo sube artifacts.
 - **Estado de los casos soportados**: ver [docs/SITES.md](./docs/SITES.md), un catálogo de comportamientos de sitios (sin nombres) con qué los resuelve y cómo probarlos en local (`npm run test:fixtures`). Es donde se mantiene esto actualizado — el estado de cada caso puede cambiar sin aviso.
 
 ## Licencia
