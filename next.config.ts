@@ -8,7 +8,7 @@ import type { NextConfig } from "next";
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["playwright", "ffmpeg-static"],
+  serverExternalPackages: ["playwright"],
   // Only for the Electron package (`npm run dist:win`): emits .next/standalone with just
   // the files the server needs at runtime, instead of shipping all of node_modules. Opt-in
   // because `next start` doesn't support standalone output.

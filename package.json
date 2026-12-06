@@ -10,6 +10,7 @@
     "electron:dev": "concurrently -k \"next dev\" \"wait-on http://localhost:3000 && electron .\"",
     "electron:pack": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --dir -c.mac.identity=null",
     "dist:win": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --win",
+    "test:unit": "node --import tsx --test \"src/**/*.test.ts\"",
     "test:fixtures": "node scripts/fixtures/run.mjs",
     "postinstall": "cross-env PLAYWRIGHT_BROWSERS_PATH=0 playwright install chromium && node scripts/setup-ffmpeg.mjs",
     "generate-icons": "node scripts/generate-icons.mjs"
@@ -30,6 +31,7 @@
     "electron-builder": "^26.15.3",
     "png-to-ico": "^3.0.2",
     "sharp": "0.34.5",
+    "tsx": "^4.23.15",
     "typescript": "5.7.3",
     "wait-on": "^8.0.2"
   },
