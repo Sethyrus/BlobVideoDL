@@ -86,53 +86,37 @@ function verifyVendorBinaries() {
   return true;
 }
 
-// jobs.ts (bundled into the embedded Next server, which runs inside this same
-// process when packaged — see startEmbeddedServer) keeps its job/AbortController
-// maps on globalThis specifically so they survive HMR; that also makes them reachable
-// from here without any extra plumbing, which is what lets us abort in-flight
-// extraction/download jobs (killing their Playwright/ffmpeg child processes) instead
-// of leaving them orphaned when the user quits the app.
-function cancelAllServerJobs() {
-  const controllers = globalThis.__blobdlAbort;
-  if (!controllers) return;
-  for (const controller of controllers.values()) {
-    try {
-      controller.abort();
-    } catch {
-      // best effort
-    }
-  }
+// jobs.ts is bundled into the embedded Next server, which runs inside this same process
+// when packaged (see startEmbeddedServer). It publishes one explicit bridge object on
+// globalThis — instead of Electron reaching into its internal maps — so quitting can
+// abort in-flight extraction/download jobs (killing their Playwright/ffmpeg child
+// processes) and wait for the partial-file cleanup to finish.
+function jobsBridge() {
+  return globalThis.__blobdlJobsBridge;
 }
 
-const TERMINAL_JOB_STATUSES = new Set(["done", "error", "cancelled"]);
+function cancelAllServerJobs() {
+  const bridge = jobsBridge();
+  if (!bridge) return 0;
+  return bridge.cancelAll();
+}
 
 /** Download jobs (not analyze jobs) that haven't reached a terminal status yet. */
 function activeDownloadJobs() {
-  const jobs = globalThis.__blobdlJobs;
-  if (!jobs) return [];
-  return Array.from(jobs.values()).filter(
-    (job) => job.kind === "download" && !TERMINAL_JOB_STATUSES.has(job.status)
-  );
+  const bridge = jobsBridge();
+  return bridge ? bridge.activeDownloads() : [];
 }
 
 /**
  * Cancelling a job only *requests* it stop — the actual cleanup (killing ffmpeg,
- * deleting the partial file) finishes asynchronously afterwards. This polls until
+ * deleting the partial file) finishes asynchronously afterwards. The bridge polls until
  * every job has actually settled, so quitting doesn't race that cleanup and leave a
  * partial .mp4 behind. Capped so a stuck job can never make the app unclosable.
  */
 function waitForJobsToSettle(timeoutMs) {
-  const start = Date.now();
-  return new Promise((resolve) => {
-    const check = () => {
-      if (activeDownloadJobs().length === 0 || Date.now() - start > timeoutMs) {
-        resolve();
-        return;
-      }
-      setTimeout(check, 150);
-    };
-    check();
-  });
+  const bridge = jobsBridge();
+  if (!bridge) return Promise.resolve();
+  return bridge.waitForDownloadsToSettle(timeoutMs);
 }
 
 function createWindow(url) {
@@ -189,7 +173,7 @@ function createWindow(url) {
 
 // Runs the app's own Next.js server inside Electron's main process instead of spawning a
 // separate `next start` child process, so the whole thing lives and dies with the Electron
-// app (jobs.ts keeps its state on globalThis, which the close-confirmation flow relies on).
+// app (jobs.ts publishes its jobs bridge on globalThis, which the close-confirmation flow uses).
 // Only used when packaged — in dev, `npm run electron:dev` already has a real `next dev`
 // running with hot reload.
 //

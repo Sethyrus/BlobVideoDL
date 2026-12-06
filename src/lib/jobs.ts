@@ -20,7 +20,7 @@ export interface Job {
   /** Full technical detail behind `error` (e.g. ffmpeg's raw stderr) — shown collapsed in the UI. */
   errorDetail?: string;
   createdAt: number;
-  /** Only set on analyze jobs once they reach `done` (see api/analyze/route.ts). */
+  /** Only set on analyze jobs once they reach `done` (see runner/analyze.ts). */
   candidates?: JobCandidate[];
   discardedCount?: number;
   /** Title of the analyzed page, when it had one — the UI proposes it as the file name. */
@@ -30,25 +30,72 @@ export interface Job {
   sourceCandidate?: JobCandidate;
 }
 
-type JobStore = Map<string, Job>;
+/**
+ * Persistence boundary for jobs. Today there is exactly one implementation (in memory, kept on
+ * `globalThis` so it survives Next dev-mode HMR); having the interface means a durable store can
+ * be swapped in without touching callers. Abort controllers, timers and watcher counts are
+ * runtime handles, not persisted state, so they stay outside this interface on purpose.
+ */
+export interface JobStore {
+  create(id: string, job: Job): void;
+  get(id: string): Job | undefined;
+  list(): Job[];
+  update(id: string, patch: Partial<Job>): void;
+  delete(id: string): void;
+}
 
-// Survive Next.js dev-mode HMR module reloads, same pattern as caching a Prisma client.
-const globalForJobs = globalThis as unknown as {
-  __blobdlJobs?: JobStore;
+function createInMemoryJobStore(): JobStore {
+  const jobs = new Map<string, Job>();
+  return {
+    create(id, job) {
+      jobs.set(id, job);
+    },
+    get(id) {
+      return jobs.get(id);
+    },
+    list() {
+      return Array.from(jobs.values());
+    },
+    update(id, patch) {
+      const job = jobs.get(id);
+      if (job) Object.assign(job, patch);
+    },
+    delete(id) {
+      jobs.delete(id);
+    },
+  };
+}
+
+/** Explicit surface Electron's main process may use, instead of reaching into the maps. */
+export interface JobsBridge {
+  /** Aborts every in-flight job (extraction/download). Returns how many were asked to stop. */
+  cancelAll(): number;
+  /** Download jobs (not analyze) that haven't reached a terminal status yet. */
+  activeDownloads(): Array<{ id: string; status: JobStatus }>;
+  /** Polls until every active download settles or `timeoutMs` elapses. */
+  waitForDownloadsToSettle(timeoutMs: number): Promise<void>;
+}
+
+type GlobalJobs = typeof globalThis & {
+  __blobdlJobStore?: JobStore;
   __blobdlTimers?: Map<string, NodeJS.Timeout>;
   __blobdlAbort?: Map<string, AbortController>;
   __blobdlWatchers?: Map<string, number>;
+  __blobdlJobsBridge?: JobsBridge;
 };
-const jobs: JobStore = globalForJobs.__blobdlJobs ?? new Map();
-globalForJobs.__blobdlJobs = jobs;
-const cleanupTimers = globalForJobs.__blobdlTimers ?? new Map();
+
+// Survive Next.js dev-mode HMR module reloads, same pattern as caching a Prisma client.
+const globalForJobs = globalThis as GlobalJobs;
+const store: JobStore = globalForJobs.__blobdlJobStore ?? createInMemoryJobStore();
+globalForJobs.__blobdlJobStore = store;
+const cleanupTimers = globalForJobs.__blobdlTimers ?? new Map<string, NodeJS.Timeout>();
 globalForJobs.__blobdlTimers = cleanupTimers;
-const abortControllers = globalForJobs.__blobdlAbort ?? new Map();
+const abortControllers = globalForJobs.__blobdlAbort ?? new Map<string, AbortController>();
 globalForJobs.__blobdlAbort = abortControllers;
 // Ref-counts how many SSE streams are currently watching each job, so a job with
 // several simultaneous watchers (e.g. the downloads screen reopened in another tab)
 // only gets cancelled once the *last* one disconnects, not the first.
-const watcherCounts = globalForJobs.__blobdlWatchers ?? new Map();
+const watcherCounts = globalForJobs.__blobdlWatchers ?? new Map<string, number>();
 globalForJobs.__blobdlWatchers = watcherCounts;
 
 // Safety net for a client that starts a job and then never fetches the result
@@ -66,26 +113,24 @@ export function createJob(id: string, kind: JobKind): Job {
     percent: null,
     createdAt: Date.now(),
   };
-  jobs.set(id, job);
+  store.create(id, job);
   return job;
 }
 
 export function getJob(id: string): Job | undefined {
-  return jobs.get(id);
+  return store.get(id);
 }
 
 export function listJobs(): Job[] {
-  return Array.from(jobs.values());
+  return store.list();
 }
 
 export function updateJob(id: string, patch: Partial<Job>): void {
-  const job = jobs.get(id);
-  if (!job) return;
-  Object.assign(job, patch);
+  store.update(id, patch);
 }
 
 export function deleteJob(id: string): void {
-  jobs.delete(id);
+  store.delete(id);
   abortControllers.delete(id);
   const timer = cleanupTimers.get(id);
   if (timer) {
@@ -136,3 +181,42 @@ export function removeWatcher(id: string): number {
   }
   return remaining;
 }
+
+const TERMINAL_STATUSES: ReadonlySet<JobStatus> = new Set(["done", "error", "cancelled"]);
+
+function cancelAll(): number {
+  let cancelled = 0;
+  for (const controller of abortControllers.values()) {
+    try {
+      controller.abort();
+      cancelled++;
+    } catch {
+      // best effort
+    }
+  }
+  return cancelled;
+}
+
+function activeDownloads(): Array<{ id: string; status: JobStatus }> {
+  return store
+    .list()
+    .filter((job) => job.kind === "download" && !TERMINAL_STATUSES.has(job.status))
+    .map((job) => ({ id: job.id, status: job.status }));
+}
+
+function waitForDownloadsToSettle(timeoutMs: number): Promise<void> {
+  const start = Date.now();
+  return new Promise((resolve) => {
+    const check = () => {
+      if (activeDownloads().length === 0 || Date.now() - start > timeoutMs) {
+        resolve();
+        return;
+      }
+      setTimeout(check, 150);
+    };
+    check();
+  });
+}
+
+const bridge: JobsBridge = { cancelAll, activeDownloads, waitForDownloadsToSettle };
+globalForJobs.__blobdlJobsBridge = bridge;
