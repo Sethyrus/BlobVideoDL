@@ -1,9 +1,9 @@
-name: Build Linux
+name: Build
 
-# Builds the AppImage + .deb on every tag `vX.Y.Z`, and can be run by hand to get the
-# packages as an artifact. Artifact-only for now: publishing a multi-OS Release is a
-# separate decision, so this workflow deliberately has no release step (it also avoids
-# two workflows racing to create the same GitHub Release).
+# One workflow for every platform: a tag `vX.Y.Z` builds the Windows installer, the Linux
+# AppImage/.deb and (once its job lands) the macOS dmg, then a single `publish` job uploads
+# them all to one GitHub Release. `workflow_dispatch` runs every build and lists the assets
+# but never publishes, so it can be used to validate the pipeline without releasing.
 on:
   push:
     tags: ["v*"]
@@ -13,7 +13,61 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  windows:
+    # Pinned: `windows-latest` currently resolves to this image, and pinning keeps a future
+    # image change from silently altering the build/smoke-test environment.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Check the tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          pkg="v$(node -p "require('./package.json').version")"
+          if [ "$pkg" != "$GITHUB_REF_NAME" ]; then
+            echo "El tag $GITHUB_REF_NAME no coincide con package.json ($pkg)"; exit 1
+          fi
+
+      # postinstall also vendors ffmpeg (BtbN lgpl-shared) into vendor/ffmpeg. The packaged
+      # app uses the runner's system Chrome/Edge, so Playwright's ~150MB Chromium is skipped.
+      - name: Install dependencies
+        env:
+          BLOBDL_SKIP_BROWSER_DOWNLOAD: "1"
+        run: npm ci
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Check the bundled ffmpeg has what the app needs
+        run: node scripts/check-ffmpeg.mjs vendor/ffmpeg/ffmpeg.exe
+
+      - name: Build the installer
+        run: npm run dist:win -- --publish never
+
+      - name: Package size
+        shell: pwsh
+        run: |
+          $unpacked = (Get-ChildItem release/win-unpacked -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
+          "win-unpacked: {0:N0} MB" -f $unpacked
+          Get-ChildItem release/*.exe | ForEach-Object { "{0}: {1:N0} MB" -f $_.Name, ($_.Length / 1MB) }
+
+      - name: Smoke test the packaged app (analyze + download with the runner's Chrome/Edge)
+        run: node scripts/smoke-packaged.mjs --app "release/win-unpacked/Blob Video DL.exe" --ffmpeg "release/win-unpacked/resources/ffmpeg/ffmpeg.exe"
+
+      # archive: false uploads the file as-is (no zip); the file name becomes the artifact name.
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: release/*.exe
+
+  linux:
     # Pinned: `ubuntu-latest` moved to Ubuntu 26.04 in late 2026. This image ships
     # Google Chrome, Edge, node 24, xvfb, patchelf and fakeroot, so no extra installs.
     runs-on: ubuntu-24.04
@@ -111,3 +165,29 @@ jobs:
         with:
           archive: false
           path: release/*.deb
+
+  # Single publisher: runs only after every build job succeeded, so a tag never publishes a
+  # partial release. On workflow_dispatch it still downloads and lists the assets (no
+  # release), which validates the whole pipeline without creating anything.
+  publish:
+    needs: [windows, linux] # add `macos` here when its job lands
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh dist
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true
