@@ -10,6 +10,7 @@
     "electron:dev": "concurrently -k \"next dev\" \"wait-on http://localhost:3000 && electron .\"",
     "electron:pack": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --dir -c.mac.identity=null",
     "dist:win": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --win",
+    "dist:linux": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --linux",
     "test:unit": "node --import tsx --test \"src/**/*.test.ts\"",
     "test:fixtures": "node scripts/fixtures/run.mjs",
     "postinstall": "node scripts/install-playwright-browser.mjs && node scripts/setup-ffmpeg.mjs",
@@ -71,6 +72,18 @@
         "nsis"
       ],
       "icon": "build/icon.ico"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "AudioVideo",
+      "maintainer": "Sethyrus <33831558+Sethyrus@users.noreply.github.com>",
+      "synopsis": "Descarga vídeos servidos por blob:/MediaSource",
+      "description": "Descarga y remuxea vídeos que se reproducen mediante una URL blob: (hls.js, JWPlayer…), observando la red de la página en un navegador real.",
+      "icon": "build/icons",
+      "executableName": "blob-video-dl"
     },
     "nsis": {
       "oneClick": false,
