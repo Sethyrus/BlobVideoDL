@@ -250,9 +250,13 @@ jobs:
           archive: false
           path: release/*.dmg
 
+      # archive: true (the default) on purpose: the zipped payload is itself a .zip,
+      # and download-artifact extracts zip payloads. Uploading it raw would leave an
+      # extracted `Blob Video DL.app` directory in dist/ instead of the .zip file.
+      # The extra wrapper layer is extracted again in `publish`, restoring the file.
       - uses: actions/upload-artifact@v7
         with:
-          archive: false
+          name: macos-zip
           path: release/*.zip
 
   # Single publisher: runs only after every build job succeeded, so a tag never publishes a
