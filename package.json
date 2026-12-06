@@ -12,7 +12,7 @@
     "dist:win": "cross-env BLOBDL_STANDALONE=1 next build && node scripts/prepare-standalone.mjs && electron-builder --win",
     "test:unit": "node --import tsx --test \"src/**/*.test.ts\"",
     "test:fixtures": "node scripts/fixtures/run.mjs",
-    "postinstall": "cross-env PLAYWRIGHT_BROWSERS_PATH=0 playwright install chromium && node scripts/setup-ffmpeg.mjs",
+    "postinstall": "node scripts/install-playwright-browser.mjs && node scripts/setup-ffmpeg.mjs",
     "generate-icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {
