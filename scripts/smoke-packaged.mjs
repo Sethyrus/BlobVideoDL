@@ -33,8 +33,14 @@ const siteDir = path.join(work, "site");
 const outDir = path.join(work, "out");
 let app;
 let site;
+let appOutput = "";
 
 function fail(msg) {
+  if (appOutput.trim()) {
+    console.error("--- salida de la app (últimas líneas) ---");
+    console.error(appOutput.trim().split("\n").slice(-40).join("\n"));
+    console.error("------------------------------------------");
+  }
   console.error(`SMOKE FAIL: ${msg}`);
   cleanup();
   process.exit(1);
@@ -114,7 +120,15 @@ try {
   if (await fetch(APP_URL).then(() => true, () => false)) fail(`${APP_URL} ya está en uso: cierra la app/servidor que lo ocupa`);
   // ELECTRON_RUN_AS_NODE (set by some editors' terminals) would make Electron behave as plain Node.
   const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
-  app = spawn(appPath, appArgs, { stdio: "ignore", detached: false, env });
+  // Keep the app's own output: if it crashes instead of opening the server, the generic
+  // "no respondió" timeout would hide the actual reason (missing lib, sandbox, ...).
+  app = spawn(appPath, appArgs, { stdio: ["ignore", "pipe", "pipe"], detached: false, env });
+  const capture = (chunk) => {
+    appOutput += chunk.toString();
+    if (appOutput.length > 20000) appOutput = appOutput.slice(-20000);
+  };
+  app.stdout?.on("data", capture);
+  app.stderr?.on("data", capture);
   await waitFor(APP_URL, 60000);
 
   // 3. Analyze.
