@@ -37,7 +37,6 @@ La app se firma de forma ad hoc, pero no está notarizada. Si macOS la bloquea y
 
 ```bash
 npm run test:unit
-npm run test:fixtures
 ```
 
-Las pruebas con fixtures usan páginas locales. Si estás cambiando el empaquetado, revisa también [el workflow de build](../.github/workflows/build.yml) y arranca el paquete de la plataforma correspondiente. Para las decisiones de arquitectura, consulta [AGENTS.md](../AGENTS.md).
+Para probar con páginas locales, deja `npm run dev` arrancado en `localhost:3000` y ejecuta `npm run test:fixtures` en otra terminal. Si estás cambiando el empaquetado, revisa también [el workflow de build](../.github/workflows/build.yml) y arranca el paquete de la plataforma correspondiente. Para las decisiones de arquitectura, consulta [AGENTS.md](../AGENTS.md).
